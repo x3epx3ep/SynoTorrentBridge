@@ -705,7 +705,8 @@ def test_registry():
     from syno_bridge import registry_win as rw
 
     base = r"Software\SynoTorrentBridgeTest"
-    saved = (rw.CLASSES, rw.BACKUP_KEY)
+    saved = (rw.CLASSES, rw.BACKUP_KEY, rw.REGISTERED_APPS)
+    rw.REGISTERED_APPS = base + r"\RegisteredApplications"
     rw.CLASSES = base + r"\Classes"
     rw.BACKUP_KEY = base + r"\App\Backup"
     try:
@@ -748,7 +749,7 @@ def test_registry():
         check("реестр: из исходников пути не чинятся", rw.repair_paths("0") == [])
     finally:
         rw._delete_tree(rw.HKCU, base)
-        rw.CLASSES, rw.BACKUP_KEY = saved
+        rw.CLASSES, rw.BACKUP_KEY, rw.REGISTERED_APPS = saved
 
 
 # ------------------------------------------------------------- удаление

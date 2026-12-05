@@ -161,7 +161,10 @@ def magnet_info_hash(uri: str) -> str:
     переводится в hex. Пустая строка, если хеша нет."""
     import base64
     import re
-    m = re.search(r"xt=urn:btih:([0-9a-zA-Z]+)", uri or "")
+    from urllib.parse import urlsplit, parse_qsl
+    values = [v for k, v in parse_qsl(urlsplit(uri or "").query) if k.lower() == "xt"]
+    m = next((match for v in values if (match := re.fullmatch(
+        r"urn:btih:([0-9a-zA-Z]+)", v, re.I))), None)
     if not m:
         return ""
     h = m.group(1)

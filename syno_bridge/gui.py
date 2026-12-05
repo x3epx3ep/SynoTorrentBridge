@@ -437,6 +437,15 @@ class SettingsDialog(tk.Toplevel):
         dst = updater.temp_target()
 
         def downloaded(_path):
+            if registry_win.installed():
+                import subprocess
+                try:
+                    subprocess.Popen([dst, "/SILENT", "/NORESTART", "/UPDATE=1"])
+                except OSError as e:
+                    dl_err(e)
+                    return
+                self.destroy()
+                return
             hs = os.path.join(tempfile.gettempdir(),
                               f"syno_apply_{int(time.time())}.ok")
             try:
@@ -481,7 +490,7 @@ class SettingsDialog(tk.Toplevel):
                downloaded, dl_err)
 
     def _collect(self) -> dict:
-        cfg = dict(self.cfg)
+        cfg = self.cfg.copy()
         try:
             port = int(self.v_port.get().strip() or 0)
         except ValueError:
@@ -496,6 +505,8 @@ class SettingsDialog(tk.Toplevel):
             "verify_ssl": self.v_verify.get(),
             "username": self.v_user.get().strip(),
         })
+        if (cfg["host"], cfg["username"]) != (self.cfg["host"], self.cfg["username"]):
+            cfg["device_id"] = ""
         if not self._pass_unchanged:
             cfg["password_enc"] = encrypt_password(self.v_pass.get())
         return cfg
@@ -532,8 +543,6 @@ class SettingsDialog(tk.Toplevel):
 
     def _save(self):
         cfg = self._collect()
-        # не затирать device token 2FA, сохранённый после открытия этого окна
-        cfg["device_id"] = load_config().get("device_id", cfg.get("device_id", ""))
         save_config(cfg)
         try:
             registry_win.register_app(__version__)  # запись в «Установка и удаление программ»
@@ -1022,22 +1031,34 @@ class AddTorrentDialog:
 
     # --- поток для .torrent ---
 
-    @staticmethod
-    def _name_variants(name: str):
-        """Имя файла с корневой папкой раздачи и без неё."""
-        name = name.replace("\\", "/").lstrip("/")
-        yield name
-        if "/" in name:
-            yield name.split("/", 1)[1]
+    def _match_files(self, rows, paths, key):
+        """Match the entire list with one consistent root prefix, never by basename."""
+        def norm(path):
+            return path.replace("\\", "/").lstrip("/")
+
+        targets = {norm(path) for path in paths}
+        sizes = {norm(f.path): f.size for f in self.meta.files}
+        if len(sizes) != len(self.meta.files) or len(targets) != len(paths):
+            return None
+        for prefix in ("", norm(self.meta.name) + "/"):
+            matches = {}
+            for row in rows:
+                name = norm(row["name"])
+                if not name.startswith(prefix):
+                    break
+                name = name[len(prefix):]
+                if name in matches or name not in sizes:
+                    break
+                if row.get("size") and sizes[name] and row["size"] != sizes[name]:
+                    break
+                matches[name] = row[key]
+            else:
+                if targets <= matches.keys() and len(set(matches.values())) == len(matches):
+                    return [v for k, v in matches.items() if k in targets]
+        return None
 
     def _pending_indexes(self, pending: list, selected_paths: set) -> list | None:
-        """Индексы выбранных файлов среди pending; None, если не все имена совпали."""
-        indexes = []
-        for p in pending:
-            names = set(self._name_variants(p["name"]))
-            if names & selected_paths:
-                indexes.append(p["index"])
-        return indexes if len(indexes) == len(selected_paths) else None
+        return self._match_files(pending, selected_paths, "index")
 
     def _create_torrent_flow(self, dest: str, unselected: list):
         self._busy("Отправка торрента на NAS…")
@@ -1092,7 +1113,8 @@ class AddTorrentDialog:
 
         def ok(result):
             _task_id, skipped = result
-            self._finish_ok(dest, skipped)
+            self._finish_ok(dest, skipped, note="Выбор не подтверждён. Проверьте файлы в Download Station."
+                            if skipped != len(unselected) else "")
 
         def err(e):
             self._idle()
@@ -1106,9 +1128,6 @@ class AddTorrentDialog:
 
     def _skip_by_names(self, task_id: str, names: list) -> int:
         """Помечает skip файлы задачи по именам (с корневой папкой раздачи или без)."""
-        targets = set()
-        for n in names:
-            targets.update(self._name_variants(n))
         deadline = time.time() + 30
         ds_files = []
         while time.time() < deadline:
@@ -1122,11 +1141,7 @@ class AddTorrentDialog:
         if not ds_files:
             log.warning("Не удалось получить список файлов задачи %s", task_id)
             return 0
-        ids = []
-        for dsf in ds_files:
-            variants = set(self._name_variants(dsf["name"]))
-            if variants & targets:
-                ids.append(dsf["id"])
+        ids = self._match_files(ds_files, names, "id")
         if ids and self.client.set_files_skip(task_id, ids, skip=True):
             return len(ids)
         if ids:
@@ -1233,12 +1248,16 @@ class AddTorrentDialog:
             task_id = self.client.pending_download(list_id, dest)
             skipped = 0
             if task_id and unselected_names:
-                skipped = self._skip_by_names(task_id, unselected_names)
+                ids = [f["id"] for f in self.client.list_bt_files(task_id)
+                       if f["name"] in unselected_names]
+                if len(ids) == len(unselected_names) and self.client.set_files_skip(task_id, ids, skip=True):
+                    skipped = len(ids)
             return task_id, skipped
 
         def ok(result):
             _task_id, skipped = result
-            self._finish_ok(dest, skipped)
+            self._finish_ok(dest, skipped, note="Выбор не подтверждён. Проверьте файлы в Download Station."
+                            if skipped != len(unselected_names) else "")
 
         def err(e):
             self._idle()

@@ -610,8 +610,10 @@ class SynoClient:
         или точное имя задачи. Подстрока имени НЕ считается совпадением."""
         t_title = str(t.get("title", "")).strip()
         t_uri = str(((t.get("additional") or {}).get("detail") or {}).get("uri", ""))
-        if info_hash and info_hash.lower() in t_uri.lower():
-            return True
+        from .bencode import magnet_info_hash
+        other = magnet_info_hash(t_uri)
+        if info_hash and other:
+            return info_hash.lower() == other
         return bool(title) and t_title == title.strip()
 
     def task_ids(self) -> set:

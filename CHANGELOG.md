@@ -1,5 +1,11 @@
 # История изменений
 
+## 1.6.0
+
+- Per-user Windows Setup, shortcuts, context menu, migration, removal and Setup-based updates.
+- Require SHA-256, omit launch arguments from logs, merge configuration writes under a lock.
+- Match full file paths and reject conflicting magnet hashes. Isolate registry tests.
+
 ## 1.5.4 — 2026-11-16
 
 ### Исправлено

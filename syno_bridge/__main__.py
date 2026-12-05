@@ -73,7 +73,7 @@ def main(argv: list | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     log = logging.getLogger("main")
     from . import __version__
-    log.info("Запуск %s: %s", __version__, args)
+    log.info("Запуск %s, аргументов: %d", __version__, len(args))
 
     cmd = args[0] if args else ""
     if cmd == "--apply-update" and len(args) >= 4:
@@ -95,6 +95,31 @@ def main(argv: list | None = None) -> int:
             except Exception:  # noqa: BLE001
                 pass
             return 1
+        return 0
+
+    if cmd in ("--setup-stop", "--setup-configure", "--setup-remove"):
+        from . import registry_win as rw, winsync
+        if cmd == "--setup-stop":
+            winsync.stop_monitor()
+            return int(winsync.monitor_running())
+        if not rw.installed():
+            return 2
+        if cmd == "--setup-remove":
+            winsync.stop_monitor()
+            rw.unregister()
+            rw.set_autostart(False)
+        else:
+            winsync.stop_monitor()  # also handles migration from a portable monitor
+            if "preserve" in args:
+                rw.repair_paths(__version__)
+                rw.unregister_app()
+                return 0
+            if "associate" in args:
+                rw.register()
+            elif rw.is_registered():
+                rw.unregister()
+            rw.set_autostart("monitor" in args)
+            rw.unregister_app()  # remove the legacy portable uninstall entry
         return 0
 
     if cmd not in ("--uninstall", "--unregister"):
@@ -129,6 +154,10 @@ def main(argv: list | None = None) -> int:
         monitor.run()
         return 0
     if cmd == "--uninstall":
+        if registry_win.installed():
+            import subprocess
+            subprocess.Popen([str(Path(sys.executable).with_name("unins000.exe"))])
+            return 0
         from . import uninstall
         uninstall.run()
         return 0

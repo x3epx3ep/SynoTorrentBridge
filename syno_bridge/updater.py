@@ -32,7 +32,7 @@ import tempfile
 import time
 import urllib.request
 
-from . import __version__, GITHUB_REPO, tls, winsync
+from . import registry_win, __version__, GITHUB_REPO, tls, winsync
 
 log = logging.getLogger("updater")
 
@@ -92,9 +92,9 @@ def check_latest(repo: str = GITHUB_REPO, timeout: int = 15) -> dict | None:
         return None
     assets = [a for a in data.get("assets", [])
               if a.get("name", "").lower().endswith(".exe")]
-    # предпочитаем файл с «родным» именем, иначе — первый exe
-    asset = next((a for a in assets if a.get("name", "").lower() == EXE_NAME.lower()),
-                 assets[0] if assets else None)
+    expected = (f"SynoTorrentBridge-Setup-{tag.lstrip('vV')}.exe"
+                if registry_win.installed() else EXE_NAME)
+    asset = next((a for a in assets if a["name"].lower() == expected.lower()), None)
     if not asset:
         log.warning("В релизе %s нет exe-файла", tag)
         return None
@@ -111,6 +111,8 @@ def download(url: str, dst: str, timeout: int = 300, sha256: str = "",
 
     sha256 — ожидаемая контрольная сумма (hex); при несовпадении файл
     удаляется и бросается OSError — такой exe никогда не запускается."""
+    if len(sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha256):
+        raise OSError("В релизе отсутствует корректная SHA-256. Обновление отменено.")
     req = urllib.request.Request(url, headers=UA)
     h = hashlib.sha256()
     with tls.urlopen(req, timeout=timeout) as resp, open(dst, "wb") as f:
@@ -126,13 +128,8 @@ def download(url: str, dst: str, timeout: int = 300, sha256: str = "",
             raise OSError("Скачанный файл подозрительно мал — вероятно, ошибка загрузки")
         if size and got != size:
             raise OSError(f"Размер скачанного файла ({got}) не совпадает с релизом ({size})")
-        if sha256:
-            if h.hexdigest() != sha256.lower():
-                raise OSError("Контрольная сумма скачанного файла не совпадает с релизом "
-                              "на GitHub — обновление отменено")
-            log.info("Обновление: SHA-256 совпадает (%s…)", sha256[:12])
-        else:
-            log.warning("Обновление: в релизе нет контрольной суммы — проверен только размер")
+        if h.hexdigest() != sha256.lower():
+            raise OSError("Контрольная сумма скачанного файла не совпадает с релизом на GitHub")
     except OSError:
         try:
             os.remove(dst)

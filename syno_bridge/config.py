@@ -62,19 +62,48 @@ def decrypt_password(enc: str) -> str:
         return ""
 
 
+class Config(dict):
+    """Snapshot permits merging only fields edited by this window."""
+    def copy(self):
+        result = Config(self)
+        result.original = self.original.copy()
+        return result
+
+
 def load_config() -> dict:
-    cfg = dict(_DEFAULTS)
+    cfg = Config(_DEFAULTS)
     try:
         if CONFIG_PATH.exists():
             cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
     except Exception:
         pass
+    cfg.original = dict(cfg)
     return cfg
 
 
 def save_config(cfg: dict) -> None:
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    import msvcrt
+    import tempfile
+    with (APP_DIR / "config.lock").open("a+b") as lock:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        current = load_config()
+        original = getattr(cfg, "original", {})
+        changes = {k: v for k, v in cfg.items() if original.get(k) != v}
+        if "recent_destinations" in changes:
+            changes.pop("recent_destinations")
+            remember_destination(current, cfg["last_destination"])
+        current.update(changes)
+        fd, name = tempfile.mkstemp(dir=APP_DIR)
+        tmp = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(json.dumps(current, ensure_ascii=False, indent=2).encode("utf-8"))
+            os.replace(tmp, CONFIG_PATH)
+        finally:
+            tmp.unlink(missing_ok=True)
+        if isinstance(cfg, Config):
+            cfg.original = dict(cfg)
 
 
 def is_configured(cfg: dict) -> bool:

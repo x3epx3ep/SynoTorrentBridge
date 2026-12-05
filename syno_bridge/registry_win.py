@@ -102,8 +102,17 @@ def _key_empty(root, subkey: str) -> bool:
         return False
 
 
+REGISTERED_APPS = r"Software\RegisteredApplications"
+
+
+def installed() -> bool:
+    return bool(getattr(sys, "frozen", False) and
+                Path(sys.executable).with_name("bridge-install.ini").is_file())
+
+
 def _is_ours(value: str | None) -> bool:
-    return bool(value) and ("SynoTorrentBridge" in value or "syno_bridge" in value)
+    return bool(value) and (value == _exe_cmd() or value == PROGID_TORRENT or
+                            "synotorrentbridge.exe" in value.lower())
 
 
 # ------------------------------------------------- резервная копия чужих значений
@@ -142,6 +151,7 @@ def register() -> None:
     _set(HKCU, rf"{CLASSES}\{PROGID_TORRENT}", "", "Torrent-файл (SynoTorrentBridge)")
     _set(HKCU, rf"{CLASSES}\{PROGID_TORRENT}", "FriendlyAppName", "SynoTorrentBridge")
     _set(HKCU, rf"{CLASSES}\{PROGID_TORRENT}\shell\open\command", "", cmd)
+    _set(HKCU, rf"{CLASSES}\{PROGID_TORRENT}\DefaultIcon", "", f'"{sys.executable}",0')
     # собственный ProgID для magnet — чтобы приложение видели списки выбора
     _set(HKCU, rf"{CLASSES}\{PROGID_MAGNET}", "", "Magnet-ссылка (SynoTorrentBridge)")
     _set(HKCU, rf"{CLASSES}\{PROGID_MAGNET}", "URL Protocol", "")
@@ -160,7 +170,7 @@ def register() -> None:
              "Отправка magnet-ссылок и .torrent в Synology Download Station")
         _set(HKCU, rf"{cap}\UrlAssociations", "magnet", PROGID_MAGNET)
         _set(HKCU, rf"{cap}\FileAssociations", ".torrent", PROGID_TORRENT)
-        _set(HKCU, r"Software\RegisteredApplications", "SynoTorrentBridge", cap)
+        _set(HKCU, REGISTERED_APPS, "SynoTorrentBridge", cap)
 
 
 def unregister() -> None:
@@ -168,7 +178,9 @@ def unregister() -> None:
     # --- magnet:
     prev_cmd = _restore("magnet_cmd")
     magnet_cmd_key = rf"{CLASSES}\magnet\shell\open\command"
-    if prev_cmd is not None and prev_cmd != NONE_MARK:
+    if not _is_ours(_get(HKCU, magnet_cmd_key)):
+        pass  # пользователь уже выбрал другого обработчика
+    elif prev_cmd is not None and prev_cmd != NONE_MARK:
         _set(HKCU, magnet_cmd_key, "", prev_cmd)
         prev_def = _restore("magnet_default")
         if prev_def is not None and prev_def != NONE_MARK:
@@ -193,7 +205,7 @@ def unregister() -> None:
     _delete_tree(HKCU, rf"{CLASSES}\{PROGID_TORRENT}")
     _delete_tree(HKCU, rf"{CLASSES}\{PROGID_MAGNET}")
     _delete_tree(HKCU, rf"{CLASSES}\Applications\{APP_NAME_EXE}")
-    _del_value(HKCU, r"Software\RegisteredApplications", "SynoTorrentBridge")
+    _del_value(HKCU, REGISTERED_APPS, "SynoTorrentBridge")
     _delete_tree(HKCU, BACKUP_KEY)
     parent = BACKUP_KEY.rsplit("\\", 1)[0]
     if _key_empty(HKCU, parent):
@@ -219,6 +231,8 @@ def register_app(version: str) -> None:
     """Запись в список установленных программ (Параметры → Приложения)."""
     if _from_source():
         return  # из исходников не регистрируем
+    if installed():
+        return
     exe = sys.executable
     values = [
         ("DisplayName", "SynoTorrentBridge"),
@@ -288,7 +302,8 @@ def repair_paths(version: str) -> list:
         return fixed  # из исходников и из временной папки обновления — не трогаем
     try:
         cmd = registered_command()
-        if _is_ours(cmd) and cmd != _exe_cmd():
+        if (_is_ours(cmd) and cmd != _exe_cmd() and
+                _get(HKCU, rf"{CLASSES}\.torrent") == PROGID_TORRENT):
             register()
             fixed.append("перехват magnet/.torrent")
         auto = autostart_command()
