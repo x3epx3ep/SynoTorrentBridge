@@ -30,7 +30,7 @@ VersionInfoVersion={#Version}.0
 Compression=lzma2/fast
 SolidCompression=yes
 ChangesAssociations=yes
-CloseApplications=yes
+CloseApplications=no
 RestartApplications=no
 SetupMutex={#Product}.Installer
 
@@ -111,7 +111,6 @@ begin
   Result := RegValueExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'SynoTorrentBridgeMonitor');
 end;
 
-#ifndef Smoke
 var Upgrade: Boolean;
 
 function Helper(Params: String): Boolean;
@@ -120,14 +119,40 @@ begin
   Result := Exec(ExpandConstant('{app}\{#App}.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
+function OpenForWrite(Path: String; Access, Sharing, Security, Creation, Flags, Template: LongWord): Integer;
+  external 'CreateFileW@kernel32.dll stdcall';
+function ReleaseFile(Handle: Integer): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function StopAndWait: Boolean;
+var Exe: String; I, Handle: Integer;
+begin
+  Exe := ExpandConstant('{app}\{#App}.exe');
+  Result := True;
+  if not FileExists(Exe) then exit;
+  Result := False;
+  if FileExists(ExpandConstant('{app}\bridge-install.ini')) then
+    if not Helper('--setup-stop') then exit;
+  { The onefile bootloader can outlive the Tk process. Wait for the image itself. }
+  for I := 1 to 150 do begin
+    Handle := OpenForWrite(Exe, $40000000, 7, 0, 3, 0, 0);
+    if Handle <> -1 then begin
+      ReleaseFile(Handle);
+      Result := True;
+      exit;
+    end;
+    Sleep(100);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   Upgrade := not Fresh;
-  if Upgrade and FileExists(ExpandConstant('{app}\{#App}.exe')) then
-    if not Helper('--setup-stop') then Result := CustomMessage('Busy');
+  if not StopAndWait then Result := CustomMessage('Busy');
 end;
 
+#ifndef Smoke
 procedure CurStepChanged(Step: TSetupStep);
 var Params: String;
 begin
@@ -141,12 +166,22 @@ begin
   if not Helper(Params) then SuppressibleMsgBox(CustomMessage('Failure'), mbError, MB_OK, IDOK);
 end;
 
+#endif
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var Folder: String;
 begin
   if Step <> usUninstall then exit;
+  if not StopAndWait then begin
+    SuppressibleMsgBox(CustomMessage('Busy'), mbError, MB_OK, IDOK);
+    Abort;
+  end;
+#ifndef Smoke
   if FileExists(ExpandConstant('{app}\{#App}.exe')) then
-    if not Helper('--setup-remove') then SuppressibleMsgBox(CustomMessage('Failure'), mbError, MB_OK, IDOK);
+    if not Helper('--setup-remove') then begin
+      SuppressibleMsgBox(CustomMessage('Failure'), mbError, MB_OK, IDOK);
+      Abort;
+    end;
   if SuppressibleMsgBox(CustomMessage('Wipe'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then begin
     Folder := ExpandConstant('{userappdata}\{#App}\');
     DeleteFile(Folder + 'config.json');
@@ -158,5 +193,5 @@ begin
     DeleteFile(Folder + 'bridge.log.3');
     RemoveDir(Folder);
   end;
-end;
 #endif
+end;

@@ -79,30 +79,10 @@ class Monitor:
         from .gui import make_client  # фабрика клиента из GUI (без OTP-диалога)
         return make_client(self.cfg)
 
-    def poll(self):
-        try:
-            self._poll()
-        except Exception as e:  # noqa: BLE001
-            log.warning("Опрос Download Station: %s", e)
-        self.root.after(POLL_SECONDS * 1000, self.poll)
-
     def _poll(self):
-        if self.client is None:
-            self.client = self._make_client()
-        try:
-            tasks = self.client.list_tasks()
-        except SynoError as e:
-            if e.code in OTP_CODES:
-                # монитор не может спросить код — предупреждаем один раз
-                if not self.otp_warned:
-                    self.otp_warned = True
-                    show_toast(self.root, "SynoTorrentBridge",
-                               "NAS требует код 2FA. Откройте настройки приложения "
-                               "и проверьте подключение.")
-                return
-            self.client = None  # пересоздадим на следующем цикле
-            raise
+        self.accept(self.client.list_tasks())
 
+    def accept(self, tasks):
         current = {}
         for t in tasks:
             try:
@@ -133,38 +113,111 @@ def is_finish_transition(old, new) -> bool:
     return new in FINISHED and old is not None and old not in FINISHED
 
 
-def run() -> None:
-    cfg = load_config()
-    if not is_configured(cfg):
-        log.warning("Монитор запущен без настроек — выход")
+def run(settings=False, force_monitor=False) -> None:
+    import time
+    from .gui import SettingsDialog, run_bg, setup_root
+    from .registry_win import is_autostart
+    from .tray import Tray
+
+    signals = winsync.signals()
+    if signals.closing():
         return
     lock = winsync.MonitorLock()
     if not lock.acquire():
-        log.info("Монитор уже запущен — второй экземпляр не нужен")
+        if settings:
+            signals.open_settings()
         return
+    tray = None
+    root = None
     try:
-        root = tk.Tk()
-        root.withdraw()
-        theme.apply_theme(root)
-        mon = Monitor(root, cfg)
+        root = setup_root()
+        tray = Tray()
+        tray.start()
+        dialog = None
+        mon = None
+        deadline = 0
+        busy = False
+        enabled = None
 
-        def watch_stop():
-            # обновление/удаление программы просит монитор выйти и отпустить exe
-            if lock.stop_requested():
-                log.info("Монитор: получен сигнал остановки")
-                root.quit()
+        def show_settings():
+            nonlocal dialog
+            if dialog is None or not dialog.winfo_exists():
+                dialog = SettingsDialog(root)
+            dialog.deiconify()
+            dialog.lift()
+            dialog.focus_force()
+
+        def check(manual=False):
+            nonlocal mon, deadline, busy, enabled
+            if busy:
                 return
-            root.after(STOP_CHECK_MS, watch_stop)
+            cfg = load_config()
+            enabled = force_monitor or is_autostart()
+            deadline = time.monotonic() + POLL_SECONDS
+            if not is_configured(cfg):
+                tray.update("Настройте подключение к NAS")
+                if manual:
+                    show_settings()
+                return
+            if not enabled and not manual:
+                tray.update("Работает · уведомления выключены")
+                return
+            if mon is None or cfg != mon.cfg:
+                mon = Monitor(root, cfg)
+                mon.client = mon._make_client()
+            busy = True
+            tray.update("Проверка NAS…")
 
-        root.after(2000, mon.poll)  # первый опрос почти сразу
-        root.after(STOP_CHECK_MS, watch_stop)
-        log.info("Монитор запущен (опрос каждые %s с)", POLL_SECONDS)
+            def done(tasks):
+                nonlocal busy
+                busy = False
+                if enabled:
+                    mon.accept(tasks)
+                tray.update(f"NAS доступен · задач: {len(tasks)}" +
+                            ("" if enabled else " · уведомления выкл."))
+
+            def error(exc):
+                nonlocal busy, mon
+                busy = False
+                if isinstance(exc, SynoError) and exc.code in OTP_CODES:
+                    tray.update("Требуется код 2FA в настройках")
+                    if not mon.otp_warned:
+                        show_toast(root, "SynoTorrentBridge", "Подтвердите вход в настройках.")
+                        mon.otp_warned = True
+                else:
+                    tray.update("Нет связи с Download Station")
+                    mon = None
+
+            run_bg(root, mon.client.list_tasks, done, error)
+
+        def tick():
+            nonlocal deadline
+            if lock.stop_requested() or signals.closing():
+                root.destroy()
+                return
+            root.after(200, tick)
+            if signals.settings_requested():
+                show_settings()
+            while not tray.actions.empty():
+                if tray.actions.get_nowait() == "settings":
+                    show_settings()
+                else:
+                    check(manual=True)
+            if time.monotonic() >= deadline:
+                check()
+
+        def refresh(event):
+            nonlocal deadline
+            if event.widget is dialog:
+                deadline = 0
+
+        root.bind_all("<Destroy>", refresh, add="+")
+        if settings:
+            show_settings()
+        root.after(100, tick)
         root.mainloop()
-        try:
-            if mon.client is not None:
-                mon.client.logout(timeout=5)
-            root.destroy()
-        except Exception:  # noqa: BLE001
-            pass
     finally:
+        if tray:
+            tray.stop()
         lock.release()
+        log.info("Программа в трее завершена")

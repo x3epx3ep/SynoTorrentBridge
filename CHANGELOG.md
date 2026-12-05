@@ -1,5 +1,11 @@
 # История изменений
 
+## 1.6.1
+
+- Add a single tray icon with settings, NAS status, manual connection check and exit.
+- Keep the tray responsive while Download Station is unreachable.
+- Signal windows belonging to the same executable and wait for the image to unlock before uninstall or reinstall.
+
 ## 1.6.0
 
 - Per-user Windows Setup, shortcuts, context menu, migration, removal and Setup-based updates.

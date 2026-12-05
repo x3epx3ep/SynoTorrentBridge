@@ -33,7 +33,7 @@ SynoTorrentBridge was built to fix exactly that.
 
 ## Installation
 
-1. For Windows 10/11 x64 use `SynoTorrentBridge-Setup-1.6.0.exe` from [Releases](../../releases). Setup installs per user in `%LOCALAPPDATA%\Programs\SynoTorrentBridge` and offers shortcuts, context menu, file associations and monitor startup. Close the old app and use the Start menu shortcut. Existing credentials and settings are retained. The previous standalone executable stays on disk. Use Windows Installed apps to uninstall, optionally removing settings.
+1. For Windows 10/11 x64 use `SynoTorrentBridge-Setup-1.6.1.exe` from [Releases](../../releases). Setup installs per user in `%LOCALAPPDATA%\Programs\SynoTorrentBridge` and offers shortcuts, context menu, file associations and monitor startup. Close the old app and use the Start menu shortcut. Existing credentials and settings are retained. The previous standalone executable stays on disk. Use Windows Installed apps to uninstall, optionally removing settings.
 2. Double-click it — the settings dialog opens. Enter the NAS address, login and password. HTTPS on port 5001 is the default; uncheck "Verify SSL certificate" only if your DSM uses a self-signed certificate. If 2FA is enabled, you'll be asked for the OTP code once — the device is remembered afterwards.
 3. Click **Save**, then **Enable** in "Windows integration".
 4. Optionally enable the **completion monitor** (runs hidden at logon, shows notifications).
@@ -41,6 +41,8 @@ SynoTorrentBridge was built to fix exactly that.
 > Windows may show a SmartScreen warning on first start: the exe is not code-signed. Check the SHA-256 in the release notes against the file you downloaded (`Get-FileHash SynoTorrentBridge.exe`).
 
 ## Usage
+
+Look in the Windows notification area, including hidden icons. Click to open settings, or right-click for status, a NAS check and Exit. Closing settings leaves the tray running. Automatic startup with notifications is optional. Close old windows before upgrading from 1.6.0.
 
 - Click any magnet link or open a .torrent file → the dialog pops up → pick folder and files → done. The download starts on your NAS.
 
@@ -65,12 +67,12 @@ SynoTorrentBridge.exe --uninstall          remove everything
 
 ## Building from source
 
-For Setup, install Inno Setup 6, Python 3.12 x64 and the dependencies below, then run `.\build_installer.ps1` in PowerShell instead of `build_exe.bat`. Set `$env:ISCC` to the compiler path if needed. Attach Setup, the standalone SynoTorrentBridge.exe for legacy clients and SHA256SUMS.txt from dist to release v1.6.0. Updates require the GitHub SHA-256 digest. Run extra checks with `python -m unittest discover -s tests -p test_regressions.py`.
+For Setup, install Inno Setup 6, Python 3.12 x64 and the dependencies below, then run `.\build_installer.ps1` in PowerShell instead of `build_exe.bat`. Set `$env:ISCC` to the compiler path if needed. Attach Setup, the standalone SynoTorrentBridge.exe for legacy clients and SHA256SUMS.txt from dist to release v1.6.1. Updates require the GitHub SHA-256 digest. Run extra checks with `python -m unittest discover -s tests -p test_regressions.py`.
 
 Requires Python 3.10+. Two optional runtime dependencies for certificate checks: [truststore](https://pypi.org/project/truststore/) (verification by Windows itself) and [certifi](https://pypi.org/project/certifi/) (Mozilla's CA list as a fallback); packaging also needs PyInstaller and Pillow:
 
 ```
-python -m pip install truststore certifi pyinstaller pillow
+python -m pip install truststore certifi pyinstaller pillow pystray
 build_exe.bat
 ```
 

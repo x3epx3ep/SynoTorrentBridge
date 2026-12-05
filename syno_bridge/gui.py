@@ -325,7 +325,7 @@ class SettingsDialog(tk.Toplevel):
 
         self.v_notify = tk.BooleanVar(value=registry_win.is_autostart())
         ttk.Checkbutton(sys_card, style="Card.TCheckbutton",
-                        text="Уведомлять о завершении закачек (фоновый монитор в автозагрузке)",
+                        text="Запускать в трее вместе с Windows и уведомлять о загрузках",
                         variable=self.v_notify,
                         command=self._notify_toggle).pack(anchor="w", padx=px(10), pady=px(2, 10))
         self._refresh_reg()
@@ -444,7 +444,8 @@ class SettingsDialog(tk.Toplevel):
                 except OSError as e:
                     dl_err(e)
                     return
-                self.destroy()
+                from .winsync import signals
+                signals().close_all()
                 return
             hs = os.path.join(tempfile.gettempdir(),
                               f"syno_apply_{int(time.time())}.ok")
@@ -1503,6 +1504,13 @@ def open_settings():
 def run_add(source: str):
     """Точка входа: source — magnet-URI или путь к .torrent."""
     root = setup_root()
+    from .winsync import signals
+    def watch_exit():
+        if signals().closing():
+            root.destroy()
+        else:
+            root.after(200, watch_exit)
+    watch_exit()
     cfg = ensure_settings(root)
     if not cfg:
         root.destroy()

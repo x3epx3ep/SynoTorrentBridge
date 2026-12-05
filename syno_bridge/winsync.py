@@ -90,3 +90,48 @@ def stop_monitor(timeout: float = 15.0) -> bool:
             _k32.ResetEvent(ev)
             _k32.CloseHandle(ev)
     return True
+
+class AppSignals:
+    """One shutdown event per executable. Stays set until the last window exits."""
+
+    def __init__(self):
+        import hashlib
+        import os
+        import sys
+        path = os.path.normcase(os.path.realpath(sys.executable))
+        token = hashlib.sha256(path.encode("utf8")).hexdigest()[:24]
+        self.prefix = "Local\\SynoTorrentBridge." + token
+        self.shutdown = _k32.CreateEventW(None, True, False, self.prefix + ".Close")
+        self.settings = _k32.CreateEventW(None, False, False, self.prefix + ".Settings")
+        if not self.shutdown or not self.settings:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def close_all(self):
+        if not _k32.SetEvent(self.shutdown):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def closing(self):
+        return _k32.WaitForSingleObject(self.shutdown, 0) == WAIT_OBJECT_0
+
+    def open_settings(self):
+        _k32.SetEvent(self.settings)
+
+    def settings_requested(self):
+        return _k32.WaitForSingleObject(self.settings, 0) == WAIT_OBJECT_0
+
+
+_signals = None
+
+
+def signals():
+    global _signals
+    if _signals is None:
+        _signals = AppSignals()
+    return _signals
+
+
+def scope_monitor():
+    """Keep installed, standalone and test copies independent."""
+    global MONITOR_MUTEX, MONITOR_STOP_EVENT
+    MONITOR_MUTEX = signals().prefix + ".Monitor"
+    MONITOR_STOP_EVENT = signals().prefix + ".MonitorStop"

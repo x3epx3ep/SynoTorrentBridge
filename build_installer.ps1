@@ -13,7 +13,7 @@ $iscc = @($env:ISCC, (Get-Command ISCC.exe -ErrorAction Ignore).Source,
 if (!$iscc) { throw 'Set ISCC to the path of Inno Setup 6 ISCC.exe' }
 Run python @('make_version_file.py')
 Run python @('-m','PyInstaller','--noconfirm','--clean','--onefile','--windowed',
-    '--name','SynoTorrentBridge','--icon','icon.ico','--version-file','version_info.txt','main.py')
+    '--name','SynoTorrentBridge','--icon','icon.ico','--add-data','icon.ico;.', '--hidden-import','pystray._win32','--version-file','version_info.txt','main.py')
 Run $iscc @("/DVersion=$version",'installer.iss')
 $files = @('SynoTorrentBridge.exe',"SynoTorrentBridge-Setup-$version.exe")
 $files | ForEach-Object { (Get-FileHash "dist\$_").Hash.ToLower() + '  ' + $_ } |

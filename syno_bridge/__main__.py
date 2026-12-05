@@ -100,12 +100,12 @@ def main(argv: list | None = None) -> int:
     if cmd in ("--setup-stop", "--setup-configure", "--setup-remove"):
         from . import registry_win as rw, winsync
         if cmd == "--setup-stop":
-            winsync.stop_monitor()
-            return int(winsync.monitor_running())
+            winsync.signals().close_all()
+            return 0
         if not rw.installed():
             return 2
         if cmd == "--setup-remove":
-            winsync.stop_monitor()
+            winsync.signals().close_all()
             rw.unregister()
             rw.set_autostart(False)
         else:
@@ -122,23 +122,25 @@ def main(argv: list | None = None) -> int:
             rw.unregister_app()  # remove the legacy portable uninstall entry
         return 0
 
+    from . import winsync
+    winsync.scope_monitor()
+    if winsync.signals().closing():
+        return 0
     if cmd not in ("--uninstall", "--unregister"):
         try:
             # монитор пути не чинит: его запускает автозагрузка, и он не должен
             # перетягивать перехват на себя, если копий программы несколько
-            _housekeeping(repair=cmd != "--monitor")
+            _housekeeping(repair=cmd not in ("--monitor", "--tray"))
         except Exception:  # noqa: BLE001
             log.exception("Уборка при старте")
 
     from . import registry_win
     from . import gui
 
-    if not args:
-        gui.open_settings()
-        return 0
-
-    if cmd in ("--settings", "-s"):
-        gui.open_settings()
+    if cmd in ("", "--settings", "-s", "--monitor", "--tray"):
+        from . import monitor
+        monitor.run(settings=cmd not in ("--monitor", "--tray"),
+                    force_monitor=cmd == "--monitor" and not registry_win.installed())
         return 0
     if cmd == "--register":
         registry_win.register()
@@ -149,10 +151,6 @@ def main(argv: list | None = None) -> int:
         registry_win.unregister()
         print("Перехват выключен.")
         return 0
-    if cmd == "--monitor":
-        from . import monitor
-        monitor.run()
-        return 0
     if cmd == "--uninstall":
         if registry_win.installed():
             import subprocess
@@ -162,6 +160,10 @@ def main(argv: list | None = None) -> int:
         uninstall.run()
         return 0
 
+    if registry_win.installed() and not winsync.monitor_running():
+        import subprocess
+        subprocess.Popen([sys.executable, "--tray"],
+                         env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
     source = cmd.strip().strip('"')
     if source.lower().startswith("magnet:"):
         gui.run_add(source)
