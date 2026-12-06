@@ -1,16 +1,20 @@
 # История изменений
 
-## 1.6.1
+## [1.6.1](https://github.com/x3epx3ep/SynoTorrentBridge/releases/tag/v1.6.1) — 2026-12-06
 
-- Add a single tray icon with settings, NAS status, manual connection check and exit.
-- Keep the tray responsive while Download Station is unreachable.
-- Signal windows belonging to the same executable and wait for the image to unlock before uninstall or reinstall.
+Первый публичный релиз серии 1.6. Включает изменения промежуточной сборки 1.6.0.
 
-## 1.6.0
+- Добавлен значок в трее. Из меню доступны настройки, состояние подключения, проверка NAS и полный выход.
+- Запросы к NAS выполняются в фоне, поэтому при медленном ответе можно выйти из программы.
+- Перед обновлением и удалением установщик просит окна этой копии закрыться и ждёт освобождения EXE.
 
-- Per-user Windows Setup, shortcuts, context menu, migration, removal and Setup-based updates.
-- Require SHA-256, omit launch arguments from logs, merge configuration writes under a lock.
-- Match full file paths and reject conflicting magnet hashes. Isolate registry tests.
+## 1.6.0 — 2026-12-05 (промежуточная сборка)
+
+- Добавлен установщик Windows для текущего пользователя, ярлыки, контекстное меню, перенос настроек и удаление через Windows.
+- Установленная версия обновляется через Setup. Проверка SHA-256 обязательна для обоих вариантов.
+- Исправлены выбор одноимённых файлов из разных папок и сравнение magnet-ссылок с разными хешами.
+- Изменения настроек из разных окон объединяются при сохранении. Аргументы запуска больше не записываются в журнал.
+- Тесты регистрации используют отдельную ветку реестра.
 
 ## 1.5.4 — 2026-11-16
 
