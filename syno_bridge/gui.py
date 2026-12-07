@@ -19,6 +19,9 @@ from .syno_api import SynoClient, SynoError
 from . import registry_win
 from . import dpi, theme
 from .dpi import px
+from .favorites import FavoriteEditor
+from .file_tree import FileSelectPanel
+from .selection import suggest
 
 log = logging.getLogger("gui")
 
@@ -254,6 +257,7 @@ class SettingsDialog(tk.Toplevel):
         band.pack(fill="x")
         inner = ttk.Frame(band, style="Band.TFrame")
         inner.pack(fill="x", padx=px(16), pady=px(12))
+        theme.flat_button(inner, "Избранные папки…", self._favorites, kind="chip").pack(side="right")
         ttk.Label(inner, text="⚙  Настройки", style="Band.TLabel",
                   font=(theme.FONT, 13, "bold")).pack(anchor="w")
         ttk.Label(inner, text=f"SynoTorrentBridge {__version__}",
@@ -351,6 +355,14 @@ class SettingsDialog(tk.Toplevel):
         theme.flat_button(btns, text="Отмена", command=self.destroy).pack(side="right")
         theme.flat_button(btns, text="Сохранить", kind="accent",
                           command=self._save).pack(side="right", padx=px(8))
+
+    def _favorites(self):
+        dlg = FavoriteEditor(self)
+        self.wait_window(dlg)
+        if dlg.result is not None:
+            self.cfg = dlg.result
+        if self.winfo_exists():
+            self.grab_set()
 
     def _https_toggled(self):
         """Стандартный порт DSM следует за галочкой HTTPS (5000 ↔ 5001)."""
@@ -580,121 +592,6 @@ class WaitDialog(tk.Toplevel):
         self.destroy()
 
 
-# ------------------------------------------------- панель выбора файлов
-
-VIDEO_EXT = {".mkv", ".avi", ".mp4", ".m4v", ".mov", ".wmv", ".ts", ".m2ts",
-             ".mpg", ".mpeg", ".flv", ".webm", ".vob"}
-SUBS_EXT = {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt"}
-
-
-class FileSelectPanel(tk.Frame):
-    """Список файлов с поиском и фильтрами. Мутирует TorrentFile.selected."""
-
-    def __init__(self, master, files: list, on_change=None):
-        super().__init__(master, bg=theme.CARD, highlightbackground=theme.BORDER,
-                         highlightthickness=1, bd=0)
-        self.files = files
-        self.on_change = on_change
-        self._sorted = sorted(files, key=lambda x: x.path.lower())
-
-        bar = tk.Frame(self, bg=theme.CARD)
-        bar.pack(fill="x", padx=px(8), pady=px(8, 4))
-        ttk.Label(bar, text="Поиск:", style="CardMuted.TLabel").pack(side="left")
-        self.v_search = tk.StringVar()
-        e = ttk.Entry(bar, textvariable=self.v_search, width=20)
-        e.pack(side="left", padx=px(4, 10))
-        e.bind("<KeyRelease>", lambda _e: self._rebuild())
-        for text, cmd in (("Все", lambda: self.set_visible(True)),
-                          ("Ничего", lambda: self.set_visible(False)),
-                          ("Только видео", self.only_video),
-                          ("Без субтитров", self.drop_subs)):
-            theme.flat_button(bar, text=text, command=cmd, kind="chip",
-                              padx=px(8), pady=px(3)).pack(side="left", padx=px(2))
-        self.lbl = ttk.Label(bar, text="", style="CardMuted.TLabel")
-        self.lbl.pack(side="right")
-
-        tree_frm = ttk.Frame(self, style="Card.TFrame")
-        tree_frm.pack(fill="both", expand=True, padx=px(8), pady=px(2, 8))
-        self.tree = ttk.Treeview(tree_frm, columns=("sel", "size"),
-                                 selectmode="extended")
-        self.tree.heading("#0", text="Файл")
-        self.tree.heading("sel", text="✓")
-        self.tree.heading("size", text="Размер")
-        self.tree.column("#0", width=px(400))
-        self.tree.column("sel", width=px(34), anchor="center", stretch=False)
-        self.tree.column("size", width=px(90), anchor="e", stretch=False)
-        sb = ttk.Scrollbar(tree_frm, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        self.tree.bind("<Button-1>", self._click)
-        self.tree.bind("<space>", lambda _e: self._toggle_sel())
-        self._rebuild()
-
-    # --- отображение ---
-
-    def _rebuild(self):
-        q = self.v_search.get().strip().lower()
-        self.tree.delete(*self.tree.get_children())
-        self._visible = []
-        for f in self._sorted:
-            if q and q not in f.path.lower():
-                continue
-            iid = self.tree.insert("", "end", text=f.path,
-                                   values=("☑" if f.selected else "☐",
-                                           human_size(f.size)))
-            self._visible.append((iid, f))
-        self._update_label()
-
-    def _update_label(self):
-        sel = [f for f in self.files if f.selected]
-        size = sum(f.size for f in sel)
-        self.lbl.config(
-            text=f"{len(sel)}/{len(self.files)} • {human_size(size)}")
-        if self.on_change:
-            self.on_change()
-
-    # --- выбор ---
-
-    def toggle(self, iid):
-        for i, f in self._visible:
-            if i == iid:
-                f.selected = not f.selected
-                self.tree.item(iid, values=("☑" if f.selected else "☐",
-                                            human_size(f.size)))
-                break
-        self._update_label()
-
-    def _click(self, event):
-        iid = self.tree.identify_row(event.y)
-        if iid:
-            self.toggle(iid)
-            return "break"
-
-    def _toggle_sel(self):
-        for iid in self.tree.selection():
-            self.toggle(iid)
-
-    def set_visible(self, val: bool):
-        for iid, f in self._visible:
-            f.selected = val
-            self.tree.item(iid, values=("☑" if val else "☐", human_size(f.size)))
-        self._update_label()
-
-    def only_video(self):
-        for f in self.files:
-            ext = "." + f.path.rsplit(".", 1)[-1].lower() if "." in f.path else ""
-            f.selected = ext in VIDEO_EXT
-        self._rebuild()
-
-    def drop_subs(self):
-        for f in self.files:
-            ext = "." + f.path.rsplit(".", 1)[-1].lower() if "." in f.path else ""
-            if ext in SUBS_EXT:
-                f.selected = False
-        self._rebuild()
-
-
 # ------------------------------------------------- главный диалог добавления
 
 class AddTorrentDialog:
@@ -714,7 +611,7 @@ class AddTorrentDialog:
         self.win.configure(bg=theme.BG)
         self.win.title("Добавить загрузку — SynoTorrentBridge")
         self.win.geometry(dpi.size(700, 620))
-        self.win.minsize(*dpi.px(560, 480))
+        self.win.minsize(*dpi.px(630, 500))
         self.win.protocol("WM_DELETE_WINDOW", self._cancel)
 
         self._build()
@@ -767,13 +664,23 @@ class AddTorrentDialog:
         # --- папка назначения (карточка)
         dest_card = theme.card_frame(self.win)
         dest_card.pack(fill="x", padx=px(10), pady=px(5))
-        ttk.Label(dest_card, text="Папка назначения на NAS",
-                  style="CardTitle.TLabel").pack(anchor="w", padx=px(12), pady=px(10, 4))
-        row = tk.Frame(dest_card, bg=theme.CARD)
+        heading = tk.Frame(dest_card, bg=theme.CARD)
+        heading.pack(fill="x", padx=px(12), pady=px(6, 4))
+        ttk.Label(heading, text="Папка назначения на NAS", style="CardTitle.TLabel").pack(side="left")
+        theme.flat_button(heading, "Избранное…", self._favorites, kind="chip", pady=3).pack(side="right")
+        self.hint = ttk.Label(heading, style="CardMuted.TLabel")
+        self.hint.pack(side="left", padx=px(10))
+        self.quick = tk.Frame(dest_card, bg=theme.CARD)
+        self.destination_row = row = tk.Frame(dest_card, bg=theme.CARD)
         row.pack(fill="x", padx=px(12), pady=px(0, 10))
         recent = self.cfg.get("recent_destinations", [])
         default_dest = self.cfg.get("last_destination") or ""
-        self.v_dest = tk.StringVar(value=default_dest)
+        self.suggestion = suggest(self.meta, self.cfg)
+        self.v_dest = tk.StringVar(self.win, self.suggestion["path"] if self.suggestion else default_dest)
+        self.manual_dest = False
+        self.v_dest.trace_add("write", self._dest_changed)
+        self._quick_buttons()
+        self._dest_changed()
         self.cmb_dest = ttk.Combobox(row, textvariable=self.v_dest,
                                      values=recent, width=52)
         self.cmb_dest.pack(side="left", fill="x", expand=True)
@@ -791,13 +698,64 @@ class AddTorrentDialog:
                                         command=self._submit)
         self.btn_ok.pack(side="right", padx=px(8))
 
-    # ---------- файлы ----------
-
     # ---------- папка ----------
+
+    def _dest_changed(self, *_):
+        if _:
+            self.manual_dest = True
+        auto = self.suggestion and not self.manual_dest
+        self.hint.config(text="Автовыбор" if auto else "")
+        for path, btn in self.quick_buttons:
+            active = path == self.v_dest.get()
+            btn.config(relief="solid" if active else "flat", bd=1 if active else 0,
+                       highlightthickness=0 if active else 1)
+
+    def _quick_buttons(self):
+        for child in self.quick.winfo_children():
+            child.destroy()
+        self.quick_buttons = []
+        items = self.cfg.get("favorites", [])
+        self.quick.pack_forget()
+        if items:
+            self.quick.pack(fill="x", padx=px(12), before=self.destination_row)
+        available = px(490)
+        for i, fav in enumerate(items):
+            path = fav["path"]
+            btn = theme.flat_button(self.quick, fav["name"], lambda d=path: self.v_dest.set(d),
+                                    kind="chip", padx=10, pady=3)
+            available -= btn.winfo_reqwidth() + px(6)
+            if available < 0:
+                btn.destroy()
+                more = ttk.Menubutton(self.quick, text="Ещё ▾")
+                menu = tk.Menu(more, tearoff=False)
+                for extra in items[i:]:
+                    menu.add_command(label=extra["name"], command=lambda d=extra["path"]: self.v_dest.set(d))
+                more.config(menu=menu)
+                more.pack(side="left", pady=px(0, 6))
+                break
+            btn.pack(side="left", padx=px(0, 6), pady=px(0, 6))
+            self.quick_buttons.append((path, btn))
+
+    def _favorites(self):
+        dlg = FavoriteEditor(self.win, self.client, self.v_dest.get())
+        self.win.wait_window(dlg)
+        if not self.win.winfo_exists():
+            return
+        self.win.grab_set()
+        if dlg.result is not None:
+            self.cfg = dlg.result
+            self.suggestion = suggest(self.meta, self.cfg)
+            self._quick_buttons()
+            if not self.manual_dest:
+                self.v_dest.set(self.suggestion["path"] if self.suggestion else
+                                self.cfg.get("last_destination") or "")
+                self.manual_dest = False
+            self._dest_changed()
 
     def _browse(self):
         dlg = FolderPickerDialog(self.win, self.client, self.v_dest.get())
         self.win.wait_window(dlg)
+        self.win.grab_set()
         if dlg.result:
             self.v_dest.set(dlg.result.lstrip("/"))
 
@@ -1292,7 +1250,8 @@ class MagnetFilesDialog:
         self.win = tk.Toplevel(root)
         self.win.configure(bg=theme.BG)
         self.win.title("Выбор файлов — magnet")
-        self.win.geometry(dpi.size(660, 540))
+        self.win.geometry(dpi.size(680, 540))
+        self.win.minsize(*dpi.px(620, 410))
         self.meta = meta
 
         band = ttk.Frame(self.win, style="Band.TFrame")

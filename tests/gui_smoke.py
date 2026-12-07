@@ -66,7 +66,7 @@ def verify():
         "заголовок": dlg.meta.name == "Test Razdacha 2024",
         "combobox папки": dlg.cmb_dest.winfo_ismapped() and dlg.cmb_dest.winfo_height() > 10,
         "кнопка Скачать": dlg.btn_ok.winfo_ismapped() and dlg.btn_ok.winfo_height() > 10,
-        "список файлов": dlg.panel.tree.winfo_ismapped() and len(dlg.panel.tree.get_children()) == 5,
+        "список файлов": dlg.panel.tree.winfo_ismapped() and len(dlg.panel._visible) == 5 and len(dlg.panel.groups) == 2,
     }
     # всё содержимое помещается в окно (на 150–200 % раньше обрезались кнопки)
     dlg.win.update_idletasks()

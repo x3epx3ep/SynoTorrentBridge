@@ -39,6 +39,10 @@ Windows may ask you to choose a handler for magnet links or .torrent files. You 
 
 Open a .torrent file or click a magnet link. Choose a recent destination, type a path such as `video/Movies`, or click **Обзор…** (Browse). The app offers to create missing folders and warns about possible duplicates by hash or exact title.
 
+**To download a single season**, click **Ничего** (None), then check the season or folder you want. Use + to expand it. When files from multiple seasons share a folder, episode names such as S01E01 and S02E01 create groups in the dialog only. The original paths on the NAS stay intact. During a search, actions affect matches and the total includes all selected files.
+
+**[Favorite folders](docs/favorites.png).** Add names and NAS paths in Settings or in the download dialog. Use the arrows to reorder the shortcuts. Optionally assign one destination each for TV shows, movies, music and software. The last destination is used when no rule matches. Before magnet metadata arrives, only the link's display name is available. You can override the suggested path or disable suggestions in Favorites.
+
 - **Torrent files.** Select files and click **Скачать** (Download). Search by name, select video only, exclude subtitles or check the total selected size.
 - **Magnet links.** Leave file selection enabled to choose after metadata arrives. Download Station may start transferring data before the list appears. The smallest file can continue downloading during selection. If metadata times out, check the task in Download Station.
 
