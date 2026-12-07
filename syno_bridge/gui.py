@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import queue
-import sys
-import tempfile
 import threading
 import time
 import tkinter as tk
@@ -21,7 +19,6 @@ from .syno_api import SynoClient, SynoError
 from . import registry_win
 from . import dpi, theme
 from .dpi import px
-from . import updater
 
 log = logging.getLogger("gui")
 
@@ -345,7 +342,7 @@ class SettingsDialog(tk.Toplevel):
                                          command=lambda: self._update_check(manual=True))
         self.btn_upd.pack(side="right", padx=px(2))
         # тихая автопроверка при открытии настроек
-        self.after(400, lambda: self._update_check(manual=False))
+        self._pending_check = self.after(400, lambda: self._update_check(manual=False))
 
         btns = ttk.Frame(self)
         btns.pack(fill="x", padx=px(12), pady=px(6, 12))
@@ -389,106 +386,11 @@ class SettingsDialog(tk.Toplevel):
     # ---- обновления ----
 
     def _update_check(self, manual: bool):
-        """Проверяет наличие новой версии на GitHub. manual=False — тихий режим."""
-        if not updater.GITHUB_REPO:
-            if manual:
-                self.lbl_upd.config(text=f"Текущая версия: {__version__} • источник обновлений не настроен")
-            return
-        self.btn_upd.config(state="disabled")
-        if manual:
-            self.lbl_upd.config(text="Проверка обновлений…")
-
-        def done(info):
-            try:
-                self.btn_upd.config(state="normal")
-            except tk.TclError:
-                return
-            if info:
-                self.lbl_upd.config(text=f"Доступна новая версия: {info['tag']}!")
-                self._update_offer(info)
-            elif manual:
-                self.lbl_upd.config(text=f"Текущая версия: {__version__} • у вас последняя версия ✓")
-
-        def err(e):
-            try:
-                self.btn_upd.config(state="normal")
-                if manual:
-                    self.lbl_upd.config(text="Не удалось проверить обновления: "
-                                             + updater.describe_error(e))
-            except tk.TclError:
-                pass
-
-        run_bg(self, updater.check_latest, done, err)
-
-    def _update_offer(self, info: dict):
-        if not getattr(sys, "frozen", False):
-            messagebox.showinfo("Обновление",
-                                f"Доступна версия {info['tag']}.\n"
-                                f"Автообновление работает только в собранном exe.",
-                                parent=self)
-            return
-        if not messagebox.askyesno(
-                "Обновление",
-                f"Доступна новая версия {info['tag']} (у вас {__version__}).\n\n"
-                f"Скачать и установить сейчас? Приложение перезапустится.",
-                parent=self):
-            return
-        self.lbl_upd.config(text=f"Скачивание {info['tag']}…")
-        dst = updater.temp_target()
-
-        def downloaded(_path):
-            if registry_win.installed():
-                import subprocess
-                try:
-                    subprocess.Popen([dst, "/SILENT", "/NORESTART", "/UPDATE=1"])
-                except OSError as e:
-                    dl_err(e)
-                    return
-                from .winsync import signals
-                signals().close_all()
-                return
-            hs = os.path.join(tempfile.gettempdir(),
-                              f"syno_apply_{int(time.time())}.ok")
-            try:
-                self.lbl_upd.config(text="Установка…")
-                updater.launch_applier(dst, sys.executable, hs)
-            except OSError as e:
-                messagebox.showerror("Обновление", str(e), parent=self)
-                return
-
-            # Ждём рукопожатия (в фоне): новый exe запустился и применит себя сам.
-            # Таймаут — значит новый exe не стартовал; старая версия цела.
-            def hs_done(ok):
-                if ok:
-                    try:
-                        self.master.destroy()
-                    except tk.TclError:
-                        pass
-                    os._exit(0)
-                try:
-                    os.remove(hs)
-                except OSError:
-                    pass
-                self.lbl_upd.config(text="Не удалось установить обновление")
-                messagebox.showerror(
-                    "Обновление",
-                    "Новая версия не запустилась (возможно, её задержал антивирус).\n"
-                    "Текущая версия не изменена — попробуйте обновиться ещё раз.",
-                    parent=self)
-
-            run_bg(self, lambda: updater.wait_handshake(hs, timeout=40), hs_done)
-
-        def dl_err(e):
-            try:
-                self.lbl_upd.config(text="Ошибка скачивания обновления")
-            except tk.TclError:
-                pass
-            messagebox.showerror("Обновление", f"Не удалось скачать: {updater.describe_error(e)}",
-                                 parent=self)
-
-        run_bg(self, lambda: updater.download(info["url"], dst, sha256=info.get("sha256", ""),
-                                              size=info.get("size", 0)),
-               downloaded, dl_err)
+        from .release_ui import release_ui
+        if self._pending_check:
+            self.after_cancel(self._pending_check)
+            self._pending_check = None
+        release_ui(self.master).check(manual=manual, settings=self)
 
     def _collect(self) -> dict:
         cfg = self.cfg.copy()

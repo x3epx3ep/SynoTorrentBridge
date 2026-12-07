@@ -46,9 +46,10 @@ File selection requires compatible Download Station 2 APIs on DSM 7. DSM 6 adds 
 
 ## Tray and updates
 
-- Click the notification area icon to open settings. Right-click for status, **Проверить NAS** (Check NAS) and **Выйти из программы** (Exit). Look under hidden icons if needed.
+- Click the notification area icon to open settings. Right-click for NAS status and task count, **Открыть Download Station** (open in your browser), **Проверить подключение** (check connection) and **Выйти из программы** (exit). DSM may ask you to sign in. Look under hidden icons if needed.
 - Closing settings leaves the app in the tray. With startup and notifications enabled, the monitor polls roughly once a minute and reports completed downloads, including tasks that go straight to seeding. Notifications require the PC to be running.
-- Opening settings checks GitHub Releases. **Проверить** (Check) in the updates section repeats the check. The tray does not periodically check for new releases.
+- Opening settings checks GitHub Releases. Use **Проверить** (Check) in settings or **Проверить обновления** (Check for updates) in the tray to check again. **О программе** (About) shows the last successful check, version, author and links to GitHub and the changelog. The tray does not periodically check for new releases.
+- Review both versions and release notes before installing. **Напомнить позже** (Remind me later) defers the offer until you reopen settings. **Пропустить версию** (Skip this release) hides this version when settings open. A manual check still shows it.
 - Updates require confirmation and a matching GitHub SHA-256 digest. Installed copies launch the new installer. Standalone copies update in place.
 
 ## Migration and removal

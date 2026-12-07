@@ -23,7 +23,11 @@ class Tray:
             item(lambda _: self.status, None, enabled=False),
             pystray.Menu.SEPARATOR,
             item("Настройки…", lambda: self.actions.put("settings"), default=True),
-            item("Проверить NAS", lambda: self.actions.put("check")),
+            item("Открыть Download Station", lambda: self.actions.put("station")),
+            item("Проверить подключение", lambda: self.actions.put("check")),
+            pystray.Menu.SEPARATOR,
+            item("Проверить обновления", lambda: self.actions.put("updates")),
+            item("О программе", lambda: self.actions.put("about")),
             pystray.Menu.SEPARATOR,
             item("Выйти из программы", lambda: winsync.signals().close_all()))
         folder = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))

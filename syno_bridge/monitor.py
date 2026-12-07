@@ -113,11 +113,29 @@ def is_finish_transition(old, new) -> bool:
     return new in FINISHED and old is not None and old not in FINISHED
 
 
+def station_url(cfg):
+    """Launch the DSM application without embedding a session or credentials."""
+    from urllib.parse import urlsplit
+    from .config import base_url
+    host = cfg.get("host", "").strip()
+    if not host or any(c in host for c in "/\\?#@") or any(c.isspace() for c in host):
+        raise ValueError("Проверьте адрес NAS в настройках.")
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    url = base_url(dict(cfg, host=host))
+    if not urlsplit(url).port:
+        raise ValueError("Проверьте порт DSM в настройках.")
+    return url + "/?launchApp=SYNO.SDS.DownloadStation.Application"
+
+
 def run(settings=False, force_monitor=False) -> None:
     import time
     from .gui import SettingsDialog, run_bg, setup_root
     from .registry_win import is_autostart
     from .tray import Tray
+    from .release_ui import release_ui
+    from tkinter import messagebox
+    import webbrowser
 
     signals = winsync.signals()
     if signals.closing():
@@ -143,6 +161,8 @@ def run(settings=False, force_monitor=False) -> None:
             nonlocal dialog
             if dialog is None or not dialog.winfo_exists():
                 dialog = SettingsDialog(root)
+            else:
+                dialog._update_check(manual=False)
             dialog.deiconify()
             dialog.lift()
             dialog.focus_force()
@@ -162,7 +182,8 @@ def run(settings=False, force_monitor=False) -> None:
             if not enabled and not manual:
                 tray.update("Работает · уведомления выключены")
                 return
-            if mon is None or cfg != mon.cfg:
+            connection = ("host", "port", "https", "verify_ssl", "username", "password_enc", "device_id")
+            if mon is None or any(cfg.get(k) != mon.cfg.get(k) for k in connection):
                 mon = Monitor(root, cfg)
                 mon.client = mon._make_client()
             busy = True
@@ -199,10 +220,21 @@ def run(settings=False, force_monitor=False) -> None:
             if signals.settings_requested():
                 show_settings()
             while not tray.actions.empty():
-                if tray.actions.get_nowait() == "settings":
+                action = tray.actions.get_nowait()
+                if action == "settings":
                     show_settings()
-                else:
+                elif action == "check":
                     check(manual=True)
+                elif action == "station":
+                    try:
+                        if not webbrowser.open(station_url(load_config())):
+                            raise OSError("Не удалось открыть браузер.")
+                    except (ValueError, OSError) as exc:
+                        messagebox.showwarning("Download Station", str(exc), parent=root)
+                elif action == "updates":
+                    release_ui(root).check(manual=True)
+                elif action == "about":
+                    release_ui(root).about()
             if time.monotonic() >= deadline:
                 check()
 

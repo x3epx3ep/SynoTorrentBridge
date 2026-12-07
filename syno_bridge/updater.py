@@ -102,6 +102,7 @@ def check_latest(repo: str = GITHUB_REPO, timeout: int = 15) -> dict | None:
     sha256 = digest.split(":", 1)[1].lower() if digest.lower().startswith("sha256:") else ""
     return {"tag": tag, "url": asset["browser_download_url"],
             "name": asset["name"], "sha256": sha256,
+            "notes": str(data.get("body") or "").strip(),
             "size": int(asset.get("size") or 0)}
 
 
