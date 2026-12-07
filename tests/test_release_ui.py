@@ -116,5 +116,7 @@ class UpdateTests(unittest.TestCase):
             self.center.install(self.release)
             dst = updater.temp_target()
             download.assert_called_once_with(self.release["url"], dst, sha256="a"*64, size=123)
-            start.assert_called_once_with([dst, "/SILENT", "/NORESTART", "/UPDATE=1"])
+            start.assert_called_once()
+            self.assertEqual(start.call_args.args[0], [dst, "/SILENT", "/NORESTART", "/UPDATE=1"])
+            self.assertEqual(start.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
             signals.return_value.close_all.assert_called_once()

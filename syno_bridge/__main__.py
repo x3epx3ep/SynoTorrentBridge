@@ -154,7 +154,8 @@ def main(argv: list | None = None) -> int:
     if cmd == "--uninstall":
         if registry_win.installed():
             import subprocess
-            subprocess.Popen([str(Path(sys.executable).with_name("unins000.exe"))])
+            subprocess.Popen([str(Path(sys.executable).with_name("unins000.exe"))],
+                             env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
             return 0
         from . import uninstall
         uninstall.run()

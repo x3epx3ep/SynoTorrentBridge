@@ -245,7 +245,8 @@ class ReleaseUI:
             self.show_progress("Запуск обновления…")
             try:
                 if registry_win.installed():
-                    subprocess.Popen([dst, "/SILENT", "/NORESTART", "/UPDATE=1"])
+                    subprocess.Popen([dst, "/SILENT", "/NORESTART", "/UPDATE=1"],
+                                     env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
                     winsync.signals().close_all()
                     return
                 hs = os.path.join(tempfile.gettempdir(), f"syno_apply_{time.time_ns()}.ok")

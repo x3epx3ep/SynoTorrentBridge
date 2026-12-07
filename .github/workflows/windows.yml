@@ -42,7 +42,7 @@ jobs:
             choco install innosetup --version=6.7.4 --yes --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          ./build_installer.ps1
+          ./build_installer.ps1 -TestUpgrade
           $version = python -c "from syno_bridge import __version__; print(__version__)"
           foreach ($file in @('SynoTorrentBridge.exe', "SynoTorrentBridge-Setup-$version.exe")) {
             $info = (Get-Item "dist/$file").VersionInfo

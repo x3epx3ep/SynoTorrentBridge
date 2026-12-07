@@ -1,3 +1,4 @@
+param([switch]$TestUpgrade)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 function Run([string]$tool, [string[]]$params) {
@@ -18,3 +19,7 @@ Run $iscc @("/DVersion=$version",'installer.iss')
 $files = @('SynoTorrentBridge.exe',"SynoTorrentBridge-Setup-$version.exe")
 $files | ForEach-Object { (Get-FileHash "dist\$_").Hash.ToLower() + '  ' + $_ } |
     Set-Content dist\SHA256SUMS.txt -Encoding ascii
+if ($TestUpgrade) {
+    Run $iscc @('/DSmoke',"/DVersion=$version",'installer.iss')
+    & "$PSScriptRoot\tests\installer_runtime.ps1" -Version $version
+}

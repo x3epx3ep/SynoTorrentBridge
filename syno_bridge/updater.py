@@ -157,7 +157,7 @@ def launch_applier(new_exe: str, target: str, handshake: str) -> None:
         raise OSError("Обновление возможно только в собранном exe")
     log.info("Обновление: %s применит себя поверх %s", new_exe, target)
     subprocess.Popen([new_exe, "--apply-update", target, str(os.getpid()), handshake],
-                     close_fds=True)
+                     close_fds=True, env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
 
 
 def wait_handshake(path: str, timeout: float = 30.0) -> bool:
@@ -270,6 +270,6 @@ def apply_update(target: str, old_pid: int, handshake: str, launch: bool = True)
     if launch:
         time.sleep(1)  # дать ОС/антивирусу отпустить файл
         log.info("apply-update: запускаю %s", target)
-        subprocess.Popen([target], close_fds=True)
+        subprocess.Popen([target], close_fds=True, env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
         if monitor_was_running:
-            subprocess.Popen([target, "--monitor"], close_fds=True)
+            subprocess.Popen([target, "--monitor"], close_fds=True, env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))

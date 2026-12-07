@@ -113,9 +113,19 @@ end;
 
 var Upgrade: Boolean;
 
+function SetProcessEnv(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
 function Helper(Params: String): Boolean;
 var Code: Integer;
 begin
+  { Older apps launch Setup from a PyInstaller onefile process. Its temporary
+    runtime can vanish before --setup-stop, --setup-configure or [Run]. }
+  if not SetProcessEnv('PYINSTALLER_RESET_ENVIRONMENT', '1') then begin
+    Log('Could not isolate the PyInstaller environment');
+    Result := False;
+    exit;
+  end;
   Result := Exec(ExpandConstant('{app}\{#App}.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
