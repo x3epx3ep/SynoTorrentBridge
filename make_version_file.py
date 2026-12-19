@@ -1,5 +1,6 @@
 """Создаёт version_info.txt для PyInstaller (--version-file) из syno_bridge.__version__,
-чтобы в свойствах exe (Проводник → Подробно) была видна версия."""
+чтобы в свойствах EXE отображалась версия приложения. Числовые поля Windows
+содержат дополнительный ноль в четвёртой позиции."""
 
 from pathlib import Path
 

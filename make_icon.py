@@ -28,7 +28,7 @@ def render() -> Image.Image:
 def main():
     out = Path(__file__).resolve().parent / "icon.ico"
     base = render()
-    base.save(out, format="ICO", sizes=[(s, s) for s in SIZES])
+    base.save(out, format="ICO", optimize=True, sizes=[(s, s) for s in SIZES])
     print("icon:", out)
 
 

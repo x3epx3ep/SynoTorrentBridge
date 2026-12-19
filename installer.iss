@@ -1,4 +1,5 @@
-﻿#ifndef Version
+﻿; build_installer.ps1 passes syno_bridge.__version__ via /DVersion.
+#ifndef Version
   #error Version required
 #endif
 #define App "SynoTorrentBridge"

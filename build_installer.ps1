@@ -5,6 +5,7 @@ function Run([string]$tool, [string[]]$params) {
     & $tool @params
     if ($LASTEXITCODE) { throw "$tool failed ($LASTEXITCODE)" }
 }
+# Use the package version for the installer filename, Windows metadata and checksums.
 $version = python -c "from syno_bridge import __version__; print(__version__)"
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
 $iscc = @($env:ISCC, (Get-Command ISCC.exe -ErrorAction Ignore).Source,

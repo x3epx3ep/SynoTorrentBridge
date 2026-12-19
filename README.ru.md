@@ -8,13 +8,13 @@
 [![Windows](https://github.com/x3epx3ep/SynoTorrentBridge/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/x3epx3ep/SynoTorrentBridge/actions/workflows/windows.yml)
 [![License](https://img.shields.io/github/license/x3epx3ep/SynoTorrentBridge)](LICENSE)
 
-Отправляйте magnet-ссылки и файлы .torrent из Windows в Download Station на Synology. Выберите папку и нужные файлы на компьютере. После добавления задачи NAS продолжит загрузку самостоятельно.
+Отправляйте magnet-ссылки и файлы .torrent из Windows в Download Station на Synology. На компьютере отметьте нужные файлы, папки или целые сезоны и выберите папку назначения на NAS. Часто используемые папки можно добавить в избранное. После добавления задачи NAS продолжит загрузку самостоятельно.
 
 ### [↓ Скачать для Windows 10/11 x64](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest)
 
 | Файл в последнем релизе | Как использовать |
 | --- | --- |
-| **SynoTorrentBridge-Setup-…exe** | Рекомендуемый вариант. Мастер создаст ярлыки и предложит добавить пункт «Отправить на Synology» в меню файлов .torrent. Права администратора не нужны. |
+| [**SynoTorrentBridge-Setup-…exe**](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest) | Рекомендуемый вариант. Мастер создаст ярлыки и предложит добавить пункт «Отправить на Synology» в меню файлов .torrent. Права администратора не нужны. |
 | [SynoTorrentBridge.exe](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest/download/SynoTorrentBridge.exe) | Отдельный EXE. Сохраните его в постоянной папке. Настройки и регистрация в Windows привязаны к профилю пользователя. |
 | [SHA256SUMS.txt](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest/download/SHA256SUMS.txt) | Контрольные суммы обоих файлов. Скачайте список из того же релиза, что и EXE. |
 
@@ -64,7 +64,7 @@ Python для готовых сборок не требуется. Устано�
 
 ## Проверка файла и конфиденциальность
 
-Сборки 1.6.1 не подписаны цифровой подписью. Windows SmartScreen может показать предупреждение. В папке загрузки выполните в PowerShell команду для своего файла и сравните результат со строкой с тем же именем в `SHA256SUMS.txt`.
+Установщик и отдельный EXE из [последнего релиза](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest) не подписаны цифровой подписью. Windows SmartScreen может показать предупреждение. В папке загрузки выполните в PowerShell команду для своего файла и сравните результат со строкой с тем же именем в `SHA256SUMS.txt`.
 
 ```powershell
 Get-FileHash .\SynoTorrentBridge-Setup-*.exe -Algorithm SHA256

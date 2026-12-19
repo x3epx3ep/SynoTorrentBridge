@@ -66,6 +66,14 @@ Additional local checks / Дополнительные локальные про
 
 ## Releases · Выпуск версии
 
+Use a short English commit subject describing the change without a release number. GitHub displays the last commit subject beside each file. Check the [latest release](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest) for the published version. Keep version history in tags, release notes and the [changelog](../CHANGELOG.md).
+
+В заголовке коммита кратко опишите изменение на английском без номера выпуска. Рядом с каждым файлом GitHub показывает заголовок последнего коммита, затронувшего этот файл. Актуальная версия указана в [последнем релизе](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest). Историю версий ведём в тегах, описаниях релизов и [журнале изменений](../CHANGELOG.md).
+
+Use links to the latest release in both guides. CI checks these links, flags hard-coded release numbers and compares the first changelog entry with the application version.
+
+В обеих инструкциях используйте ссылки на последний релиз. При сборке проверяются эти ссылки, отсутствие фиксированных номеров выпусков в инструкциях и совпадение первой записи журнала изменений с версией приложения.
+
 The Windows workflow tests and builds pull requests and pushes to main. A pushed tag matching `v<version>` also creates a draft after checksum verification. Review the notes and test installation, upgrade and removal before publishing. Keep both EXEs and the checksum file together. The updater selects the exact filename for the installation mode and requires the GitHub SHA-256 digest.
 
 GitHub Actions проверяет запросы на слияние и изменения в main. При отправке тега вида `v<версия>` номер должен совпадать с кодом. После проверки сумм создаётся черновик. Проверьте описание, установку, обновление и удаление до публикации. Оставьте в релизе оба EXE и список сумм. Механизм обновлений ищет точное имя файла и сверяет SHA-256 с данными GitHub.

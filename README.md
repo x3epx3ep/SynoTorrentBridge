@@ -8,13 +8,13 @@
 [![Windows](https://github.com/x3epx3ep/SynoTorrentBridge/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/x3epx3ep/SynoTorrentBridge/actions/workflows/windows.yml)
 [![License](https://img.shields.io/github/license/x3epx3ep/SynoTorrentBridge)](LICENSE)
 
-Send magnet links and .torrent files from Windows to Synology Download Station. Choose a destination and the files you want on your PC. Once the task is added, the NAS can finish the download on its own.
+Send magnet links and .torrent files from Windows to Synology Download Station. On your PC, select files, folders or entire seasons and choose a destination on the NAS. Save favorite folders for quick access. Once the task is added, the NAS can finish the download on its own.
 
 ### [↓ Download for Windows 10/11 x64](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest)
 
 | Latest release file | Which one to use |
 | --- | --- |
-| **SynoTorrentBridge-Setup-…exe** | Recommended. Per-user installation with shortcuts and an optional **Send to Synology** context menu for .torrent files. No administrator rights required. |
+| [**SynoTorrentBridge-Setup-…exe**](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest) | Recommended. Per-user installation with shortcuts and an optional **Send to Synology** context menu for .torrent files. No administrator rights required. |
 | [SynoTorrentBridge.exe](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest/download/SynoTorrentBridge.exe) | Standalone executable. Keep it in a permanent folder. Settings and file associations still use your Windows profile. |
 | [SHA256SUMS.txt](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest/download/SHA256SUMS.txt) | Checksums for both binaries. Use the file from the same release as your download. |
 
@@ -64,7 +64,7 @@ Remove SynoTorrentBridge from **Windows Settings → Apps → Installed apps** o
 
 ## Verify a download and protect your data
 
-The 1.6.1 binaries are unsigned. Windows SmartScreen may display a warning. In PowerShell, run the command for your download and compare the hash with the matching filename in `SHA256SUMS.txt`.
+The installer and standalone EXE in the [latest release](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest) are unsigned. Windows SmartScreen may display a warning. In PowerShell, run the command for your download and compare the hash with the matching filename in `SHA256SUMS.txt`.
 
 ```powershell
 Get-FileHash .\SynoTorrentBridge-Setup-*.exe -Algorithm SHA256
