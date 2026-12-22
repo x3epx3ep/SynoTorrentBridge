@@ -70,13 +70,31 @@ class Config(dict):
         return result
 
 
-def load_config() -> dict:
+def load_config(*, strict=False) -> dict:
     cfg = Config(_DEFAULTS)
     try:
-        if CONFIG_PATH.exists():
-            cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
-    except Exception:
+        raw = CONFIG_PATH.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Expected settings object")
+        cfg.update(data)
+    except FileNotFoundError:
         pass
+    except ValueError as exc:
+        if strict:
+            backup = CONFIG_PATH.with_suffix(".json.damaged")
+            try:
+                with backup.open("xb") as out:
+                    out.write(raw)
+            except FileExistsError:
+                pass
+            raise OSError("Повреждён config.json. Оригинал сохранён. "
+                          "Проверьте настройки и копию config.json.damaged.") from exc
+        cfg["read_error"] = True
+    except OSError:
+        if strict:
+            raise
+        cfg["read_error"] = True
     cfg.original = dict(cfg)
     return cfg
 
@@ -87,7 +105,7 @@ def save_config(cfg: dict) -> None:
     import tempfile
     with (APP_DIR / "config.lock").open("a+b") as lock:
         msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-        current = load_config()
+        current = load_config(strict=True)
         original = getattr(cfg, "original", {})
         changes = {k: v for k, v in cfg.items() if original.get(k) != v}
         if "recent_destinations" in changes:

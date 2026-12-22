@@ -370,8 +370,8 @@ def test_client():
         MockNAS.tasks = default_tasks() + [{"id": "TID-NEW", "title": "Some Release 2024",
                                             "status": 1, "type": "bt",
                                             "additional": {"detail": {"uri": "x.torrent"}}}]
-        check("новая задача с тем же именем — берём новую",
-              c.find_new_task(before, "", "Some Release 2024") == "TID-NEW")
+        check("новая задача без хеша — не трогаем",
+              c.find_new_task(before, "", "Some Release 2024") == "")
 
         # --- постраничный список задач
         MockNAS.tasks = [{"id": f"T{i}", "title": f"t{i}", "status": 2} for i in range(250)]

@@ -62,6 +62,14 @@ Exit the old copy, run Setup and select your preferred associations. The default
 
 Remove SynoTorrentBridge from **Windows Settings → Apps → Installed apps** or use `--uninstall`. You can keep your settings and logs. NAS tasks remain intact. If Windows reports a locked file, close any older windows and exit from the tray.
 
+## Troubleshooting
+
+After changing the NAS address, test the connection and click Save to remember the device. A rejected login or a request for two-factor authentication pauses background login attempts. Correct your settings or use Test connection in the tray. Temporary network outages still trigger retries.
+
+If the NAS returns no task ID or an incomplete file list, check Download Station before resubmitting. Exiting during magnet metadata retrieval requests cancellation using the ID returned by the NAS. If the connection drops, verify the task manually.
+
+An unreadable configuration is protected against overwrite. An attempted write over malformed JSON creates a `config.json.damaged` copy. Keep both files private and back them up before recovery.
+
 ## Verify a download and protect your data
 
 The installer and standalone EXE in the [latest release](https://github.com/x3epx3ep/SynoTorrentBridge/releases/latest) are unsigned. Windows SmartScreen may display a warning. In PowerShell, run the command for your download and compare the hash with the matching filename in `SHA256SUMS.txt`.

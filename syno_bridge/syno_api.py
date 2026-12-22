@@ -72,6 +72,10 @@ def _err_text(code) -> str:
     return COMMON_ERRORS.get(code, f"Код ошибки {code}")
 
 
+class LoginRefused(SynoError):
+    """An explicit refusal from the login endpoint, not a task error."""
+
+
 class SynoClient:
     def __init__(self, host: str, port: int, use_https: bool, verify_ssl: bool = True,
                  username: str = "", password: str = "", otp_code: str = "", timeout: int = 30,
@@ -242,16 +246,18 @@ class SynoClient:
             # коды auth.cgi: 400 — неверный логин/пароль, 402 — нет прав,
             # 403 — требуется OTP, 404 — неверный OTP, 406 — OTP обязателен
             if e.code == 400:
-                raise SynoError("Неверный логин или пароль", code=400) from e
+                raise LoginRefused("Неверный логин или пароль", code=400) from e
             if e.code == 402:
-                raise SynoError("Пользователю запрещён вход — проверьте права в DSM "
+                raise LoginRefused("Пользователю запрещён вход — проверьте права в DSM "
                                 "(Панель управления → Пользователи → Приложения)", code=402) from e
             if e.code == 403 and not self.otp_code:
-                raise SynoError("NAS требует одноразовый код 2FA", code=403) from e
+                raise LoginRefused("NAS требует одноразовый код 2FA", code=403) from e
             if e.code == 404:
-                raise SynoError("Неверный одноразовый код 2FA", code=404) from e
+                raise LoginRefused("Неверный одноразовый код 2FA", code=404) from e
             if e.code == 406 and not self.otp_code:
-                raise SynoError("NAS требует одноразовый код 2FA", code=406) from e
+                raise LoginRefused("NAS требует одноразовый код 2FA", code=406) from e
+            if e.code in (401, 403, 406, 407, 408, 409):
+                raise LoginRefused(str(e), code=e.code) from e
             raise
         self.sid = data.get("sid")
         if not self.sid:
@@ -264,6 +270,7 @@ class SynoClient:
         elif self.otp_code:
             log.warning("NAS не вернул device token (ответ: keys=%s, cookies=%s)",
                         sorted(data.keys()), [c.name for c in self._cookies])
+        self.otp_code = ""
         log.info("Авторизация успешна (auth v%s)", version)
 
     def logout(self, timeout: int | None = None) -> None:
@@ -401,7 +408,14 @@ class SynoClient:
     # ---------- Download Station: списки выбора файлов (create_list) ----------
 
     def create_pending_list_file(self, torrent_bytes: bytes, filename: str, destination: str) -> str:
-        """Создаёт ожидающий список файлов из .torrent (задача НЕ стартует). Возвращает list_id."""
+        """Compatibility wrapper for tools expecting a pending list."""
+        lid, tid = self.create_file_or_list(torrent_bytes, filename, destination)
+        if tid:
+            raise SynoError("NAS сразу создал задачу. Проверьте Download Station.")
+        return lid
+
+    def create_file_or_list(self, torrent_bytes, filename, destination):
+        """Keep an immediate task ID even when create_list was requested."""
         self.ensure()
         fields = [
             ("api", "SYNO.DownloadStation2.Task"),
@@ -416,8 +430,19 @@ class SynoClient:
         body, boundary = self._multipart(fields, "torrent", filename, torrent_bytes)
         path = self.api_info["SYNO.DownloadStation2.Task"]["path"]
         data = self._upload(path, body, boundary)
-        ids = data.get("list_id") or []
-        return ids[0] if ids else ""
+        return self._creation_ids(data)
+
+    @staticmethod
+    def _creation_ids(data):
+        def one(key):
+            value = data.get(key)
+            if isinstance(value, list):
+                return value[0] if len(value) == 1 else ""
+            return value if isinstance(value, (str, int)) else ""
+        lid, tid = one("list_id"), one("task_id")
+        if lid and tid:
+            raise SynoError("NAS вернул одновременно список и задачу. Проверьте Download Station.")
+        return lid, tid
 
     def create_pending_list_url(self, url: str, destination: str) -> str:
         """То же для magnet/URL. Возвращает list_id (может быть пустым, если не поддерживается)."""
@@ -436,9 +461,7 @@ class SynoClient:
         if destination:
             params["destination"] = json.dumps(destination, ensure_ascii=False)
         data = self._call("SYNO.DownloadStation2.Task", 2, "create", extra=params, post=True)
-        lids = data.get("list_id") or []
-        tids = data.get("task_id") or []
-        return (lids[0] if lids else ""), (tids[0] if tids else "")
+        return self._creation_ids(data)
 
     def get_pending_files(self, list_id: str) -> list:
         """Файлы ожидающего списка: [{index, name, size}]. Для magnet пусто, пока нет метаданных."""
@@ -488,15 +511,17 @@ class SynoClient:
                    extra=params, post=True)
         return True
 
-    def pending_delete(self, list_id: str) -> None:
+    def pending_delete(self, list_id: str) -> bool:
         """Удаляет ожидающий список (отмена)."""
         if not list_id:
-            return
+            return False
         try:
             self._call("SYNO.DownloadStation2.Task.List", 2, "delete",
                        extra={"list_id": list_id}, post=True)
         except SynoError as e:
             log.warning("Не удалось удалить список %s: %s", list_id, e)
+            return False
+        return True
 
     # ---------- Download Station: управление задачей ----------
 
@@ -568,9 +593,9 @@ class SynoClient:
             log.warning("Не удалось «толкнуть» задачу %s: %s", task_id, e)
         return True
 
-    def delete_task(self, task_id: str) -> None:
+    def delete_task(self, task_id: str) -> bool:
         if not task_id:
-            return
+            return False
         try:
             if self.ds2:
                 self._ds2_action("delete", task_id)
@@ -579,6 +604,8 @@ class SynoClient:
                            extra={"id": task_id, "force_complete": "false"})
         except SynoError as e:
             log.warning("Не удалось удалить задачу %s: %s", task_id, e)
+            return False
+        return True
 
     def list_tasks(self, detail: bool = False, page: int = 100) -> list:
         """Все задачи Download Station (постранично). Элементы — dict как у NAS:
@@ -635,7 +662,7 @@ class SynoClient:
 
     def find_new_task(self, before_ids: set, info_hash: str = "", title: str = "") -> str:
         """id задачи, которая появилась ПОСЛЕ снимка before_ids и совпадает по
-        хешу/имени. Задачи, существовавшие раньше, не возвращаются никогда —
+        хешу. Одного названия недостаточно. Задачи, существовавшие раньше, не возвращаются никогда —
         иначе можно изменить или удалить чужую (старую) задачу."""
         try:
             fresh = [t for t in self.list_tasks(detail=True)
@@ -643,7 +670,7 @@ class SynoClient:
         except SynoError as e:
             log.warning("Поиск новой задачи не удался: %s", e)
             return ""
-        matched = [t for t in fresh if self._task_matches(t, info_hash, title)]
+        matched = [t for t in fresh if info_hash and self._task_matches(t, info_hash, "")]
         if len(matched) == 1:
             return str(matched[0].get("id", ""))
         if len(matched) > 1:

@@ -145,12 +145,12 @@ def parse_torrent(data: bytes) -> TorrentMeta:
 
 def magnet_display_name(uri: str) -> str:
     """Извлекает dn= из magnet-ссылки."""
-    from urllib.parse import urlparse, parse_qs, unquote
+    from urllib.parse import urlparse, parse_qs
     try:
         q = parse_qs(urlparse(uri).query)
         dn = q.get("dn", [])
         if dn:
-            return unquote(dn[0])
+            return dn[0]
     except Exception:
         pass
     return "magnet-ссылка"

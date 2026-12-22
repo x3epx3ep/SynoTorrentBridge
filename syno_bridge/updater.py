@@ -19,6 +19,8 @@ import json
 import logging
 import os
 import shutil
+import uuid
+import re
 import subprocess
 import sys
 import tempfile
@@ -109,14 +111,14 @@ def download(url: str, dst: str, timeout: int = 300, sha256: str = "",
         raise OSError("В релизе отсутствует корректная SHA-256. Обновление отменено.")
     req = urllib.request.Request(url, headers=UA)
     h = hashlib.sha256()
-    with tls.urlopen(req, timeout=timeout) as resp, open(dst, "wb") as f:
-        while True:
-            chunk = resp.read(1 << 16)
-            if not chunk:
-                break
-            h.update(chunk)
-            f.write(chunk)
     try:
+        with tls.urlopen(req, timeout=timeout) as resp, open(dst, "wb") as f:
+            while True:
+                chunk = resp.read(1 << 16)
+                if not chunk:
+                    break
+                h.update(chunk)
+                f.write(chunk)
         got = os.path.getsize(dst)
         if got < 100_000:
             raise OSError("Скачанный файл подозрительно мал — вероятно, ошибка загрузки")
@@ -124,7 +126,7 @@ def download(url: str, dst: str, timeout: int = 300, sha256: str = "",
             raise OSError(f"Размер скачанного файла ({got}) не совпадает с релизом ({size})")
         if h.hexdigest() != sha256.lower():
             raise OSError("Контрольная сумма скачанного файла не совпадает с релизом на GitHub")
-    except OSError:
+    except Exception:
         try:
             os.remove(dst)
         except OSError:
@@ -134,7 +136,7 @@ def download(url: str, dst: str, timeout: int = 300, sha256: str = "",
 
 
 def temp_target() -> str:
-    return os.path.join(tempfile.gettempdir(), "SynoTorrentBridge_update.exe")
+    return os.path.join(tempfile.gettempdir(), f"SynoTorrentBridge_update_{uuid.uuid4().hex}.exe")
 
 
 # ---- стадия 1: старая версия запускает новый exe ----
@@ -183,7 +185,7 @@ def _wait_pid_exit(pid: int, timeout: float = 60.0) -> None:
 
 
 def old_path(target: str) -> str:
-    return target + ".old"
+    return target + ".synobridge-backup"
 
 
 def replace_exe(src: str, target: str, attempts: int = 30) -> None:
@@ -209,7 +211,7 @@ def replace_exe(src: str, target: str, attempts: int = 30) -> None:
             try:
                 shutil.copyfile(src, target)
             except OSError:
-                if moved and not os.path.exists(target):
+                if moved:
                     os.replace(old, target)
                 raise
             return
@@ -220,16 +222,21 @@ def replace_exe(src: str, target: str, attempts: int = 30) -> None:
 
 
 def cleanup_leftovers(exe: str | None = None) -> None:
-    """Удаляет хвосты прошлых обновлений: exe.old(.*) рядом с программой и
-    временный exe обновления. Занятые файлы молча пропускаются."""
+    """Only our backup names and completed updates older than a day."""
     exe = exe or sys.executable
-    folder, base = os.path.split(exe)
-    candidates = [temp_target()]
-    try:
-        candidates += [os.path.join(folder, n) for n in os.listdir(folder)
-                       if n.lower().startswith(base.lower() + ".old")]
-    except OSError:
-        pass
+    candidates = []
+    for directory, pattern, expired in (
+        (os.path.dirname(exe), re.escape(os.path.basename(old_path(exe))) + r"(?:\.\d{13})?", False),
+        (tempfile.gettempdir(), r"SynoTorrentBridge_update_[a-f0-9]{32}\.exe", True),
+    ):
+        try:
+            for name in os.listdir(directory):
+                if re.fullmatch(pattern, name, re.I):
+                    path = os.path.join(directory, name)
+                    if not expired or time.time() - os.path.getmtime(path) > 86400:
+                        candidates.append(path)
+        except OSError:
+            continue
     me = os.path.normcase(os.path.abspath(exe))
     for path in candidates:
         if os.path.normcase(os.path.abspath(path)) == me:

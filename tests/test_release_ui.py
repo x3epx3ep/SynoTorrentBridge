@@ -114,7 +114,7 @@ class UpdateTests(unittest.TestCase):
                 patch.object(ui.winsync, "signals") as signals, \
                 patch.object(ui, "run_bg", side_effect=lambda root, fn, ok, err: ok(fn())):
             self.center.install(self.release)
-            dst = updater.temp_target()
+            dst = download.call_args.args[1]
             download.assert_called_once_with(self.release["url"], dst, sha256="a"*64, size=123)
             start.assert_called_once()
             self.assertEqual(start.call_args.args[0], [dst, "/SILENT", "/NORESTART", "/UPDATE=1"])

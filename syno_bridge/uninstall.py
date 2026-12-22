@@ -108,5 +108,5 @@ def run() -> None:
     if getattr(sys, "frozen", False):
         # exe заблокирован самим процессом — удалит отдельный процесс после нашего выхода
         from . import updater
-        targets = [exe, updater.old_path(exe), updater.temp_target()]
+        targets = [exe, updater.old_path(exe)]
         schedule_delete(targets, wait_pids=_own_pids())

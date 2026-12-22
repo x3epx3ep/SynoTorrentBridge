@@ -9,13 +9,14 @@ Download Station и показывает тост, когда задача пе�
 from __future__ import annotations
 
 import json
+import threading
 import logging
 import tkinter as tk
 
 from . import theme, winsync
 from .dpi import px
 from .config import APP_DIR, load_config, is_configured
-from .syno_api import SynoError, DS2_FINISHED
+from .syno_api import LoginRefused, DS2_FINISHED
 
 log = logging.getLogger("monitor")
 
@@ -66,18 +67,54 @@ def show_toast(root: tk.Tk, title: str, text: str, timeout_ms: int = 9000) -> No
     top.after(timeout_ms, top.destroy)
 
 
+def profile(cfg):
+    return [cfg.get(k) for k in ("host", "port", "https", "username")]
+
+
 class Monitor:
     def __init__(self, root: tk.Tk, cfg: dict):
         self.root = root
         self.cfg = cfg
         self.client = None
-        self.state = _load_state()          # task_id -> status
+        saved = _load_state()
+        self.state = (saved.get("tasks", {}) if isinstance(saved, dict)
+                      and saved.get("profile") == profile(cfg) else {})
+        self.lock = threading.Lock()
+        self.blocked = False
         self.snapshot_done = bool(self.state)
         self.otp_warned = False
 
     def _make_client(self):
         from .gui import make_client  # фабрика клиента из GUI (без OTP-диалога)
         return make_client(self.cfg)
+
+    def may_poll(self, manual):
+        if manual:
+            self.blocked = False
+        return not self.blocked
+
+    def refusal(self, exc):
+        if not isinstance(exc, LoginRefused):
+            return None
+        self.blocked = True
+        reason = "Требуется код 2FA в настройках" if exc.code in OTP_CODES else str(exc)
+        if not self.otp_warned:
+            show_toast(self.root, "SynoTorrentBridge", reason)
+            self.otp_warned = True
+        return reason
+
+    def fetch(self):
+        with self.lock:
+            return self.client.list_tasks()
+
+    def close(self, wait=False):
+        def logout():
+            with self.lock:
+                self.client.logout(timeout=2)
+        worker = threading.Thread(target=logout, daemon=True)
+        worker.start()
+        if wait:
+            worker.join(1.2)
 
     def _poll(self):
         self.accept(self.client.list_tasks())
@@ -104,7 +141,7 @@ class Monitor:
 
         self.otp_warned = False
         self.state = current
-        _save_state(self.state)
+        _save_state(dict(profile=profile(self.cfg), tasks=self.state))
 
 
 def is_finish_transition(old, new) -> bool:
@@ -145,6 +182,7 @@ def run(settings=False, force_monitor=False) -> None:
         if settings:
             signals.open_settings()
         return
+    mon = None
     tray = None
     root = None
     try:
@@ -157,10 +195,19 @@ def run(settings=False, force_monitor=False) -> None:
         busy = False
         enabled = None
 
+        def verified(cfg):
+            # A probe may refer to unsaved credentials. Never resume an old
+            # account because a different account was successfully tested.
+            if mon and all(cfg.get(k) == mon.cfg.get(k) for k in
+                           ("host", "port", "https", "username", "password_enc", "device_id")):
+                mon.blocked = False
+                mon.otp_warned = False
+
         def show_settings():
             nonlocal dialog
             if dialog is None or not dialog.winfo_exists():
                 dialog = SettingsDialog(root)
+                dialog.on_verified = verified
             else:
                 dialog._update_check(manual=False)
             dialog.deiconify()
@@ -174,6 +221,15 @@ def run(settings=False, force_monitor=False) -> None:
             cfg = load_config()
             enabled = force_monitor or is_autostart()
             deadline = time.monotonic() + POLL_SECONDS
+            if mon and any(cfg.get(k) != mon.cfg.get(k) for k in
+                           ("host", "port", "https", "verify_ssl", "username", "password_enc", "device_id")):
+                mon.close()
+                mon = None
+            if cfg.get("read_error"):
+                tray.update("Не удалось прочитать config.json")
+                if manual:
+                    show_settings()
+                return
             if not is_configured(cfg):
                 tray.update("Настройте подключение к NAS")
                 if manual:
@@ -182,15 +238,18 @@ def run(settings=False, force_monitor=False) -> None:
             if not enabled and not manual:
                 tray.update("Работает · уведомления выключены")
                 return
-            connection = ("host", "port", "https", "verify_ssl", "username", "password_enc", "device_id")
-            if mon is None or any(cfg.get(k) != mon.cfg.get(k) for k in connection):
+            if mon and not mon.may_poll(manual):
+                return
+            if mon is None:
                 mon = Monitor(root, cfg)
                 mon.client = mon._make_client()
+            mon.blocked = False
             busy = True
             tray.update("Проверка NAS…")
 
             def done(tasks):
                 nonlocal busy
+                mon.otp_warned = False
                 busy = False
                 if enabled:
                     mon.accept(tasks)
@@ -200,16 +259,15 @@ def run(settings=False, force_monitor=False) -> None:
             def error(exc):
                 nonlocal busy, mon
                 busy = False
-                if isinstance(exc, SynoError) and exc.code in OTP_CODES:
-                    tray.update("Требуется код 2FA в настройках")
-                    if not mon.otp_warned:
-                        show_toast(root, "SynoTorrentBridge", "Подтвердите вход в настройках.")
-                        mon.otp_warned = True
+                reason = mon.refusal(exc)
+                if reason:
+                    tray.update(reason)
                 else:
                     tray.update("Нет связи с Download Station")
+                    mon.close()
                     mon = None
 
-            run_bg(root, mon.client.list_tasks, done, error)
+            run_bg(root, mon.fetch, done, error)
 
         def tick():
             nonlocal deadline
@@ -249,6 +307,8 @@ def run(settings=False, force_monitor=False) -> None:
         root.after(100, tick)
         root.mainloop()
     finally:
+        if mon:
+            mon.close(wait=True)
         if tray:
             tray.stop()
         lock.release()

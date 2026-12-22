@@ -50,21 +50,28 @@ def run_bg(root: tk.Misc, func, on_done=None, on_error=None):
             log.exception("Ошибка фоновой задачи")
             results.put(("err", e))
 
+    def cancel_poll(event):
+        if event.widget is root:
+            root.after_cancel(timer)
+
     def poll():
+        nonlocal timer
         try:
             kind, payload = results.get_nowait()
         except queue.Empty:
             try:
-                root.after(50, poll)
+                timer = root.after(50, poll)
             except tk.TclError:
                 pass  # окно уже уничтожено
             return
+        root.unbind("<Destroy>", binding)
         if kind == "ok":
             (on_done or (lambda res: None))(payload)
         else:
             (on_error or (lambda err: None))(payload)
 
-    root.after(50, poll)  # планируется из главного потока
+    timer = root.after(50, poll)
+    binding = root.bind("<Destroy>", cancel_poll, add="+")
     threading.Thread(target=worker, daemon=True).start()
 
 
@@ -95,7 +102,8 @@ def close_session_async(client: SynoClient, cleanup=None) -> None:
     def work():
         try:
             if cleanup:
-                cleanup()
+                if cleanup() is False:
+                    log.warning("NAS не подтвердил отмену. Проверьте Download Station.")
         except Exception:  # noqa: BLE001
             log.exception("Очистка при закрытии")
         client.logout(timeout=5)
@@ -169,7 +177,7 @@ def ask_otp(parent) -> str | None:
     return dlg.result
 
 
-def login_flow(parent, cfg: dict, on_ok, on_error, status_label=None):
+def login_flow(parent, cfg: dict, on_ok, on_error, status_label=None, persist=True):
     """Логин с автоматическим запросом кода 2FA, если NAS его требует.
 
     on_ok(client) и on_error(exception) вызываются в главном потоке.
@@ -185,7 +193,8 @@ def login_flow(parent, cfg: dict, on_ok, on_error, status_label=None):
             if client.device_id and client.device_id != cfg.get("device_id"):
                 cfg["device_id"] = client.device_id
                 try:
-                    save_config(cfg)
+                    if persist:
+                        save_config(cfg)
                 except OSError:
                     log.warning("Не удалось сохранить device token")
             on_ok(client)
@@ -197,7 +206,8 @@ def login_flow(parent, cfg: dict, on_ok, on_error, status_label=None):
                     log.info("Device token отклонён (код %s), сбрасываю", e.code)
                     cfg["device_id"] = ""
                     try:
-                        save_config(cfg)
+                        if persist:
+                            save_config(cfg)
                     except OSError:
                         pass
                     attempt("")
@@ -243,9 +253,15 @@ class SettingsDialog(tk.Toplevel):
     def __init__(self, master, on_saved=None):
         super().__init__(master)
         self.on_saved = on_saved
+        self._tested = None
+        self._test_id = 0
         self.title(f"SynoTorrentBridge {__version__} — настройки")
         self.resizable(False, False)
         self.cfg = load_config()
+        if self.cfg.get("read_error"):
+            messagebox.showwarning("Настройки недоступны",
+                "Не удалось прочитать config.json. Файл не будет перезаписан. "
+                "Проверьте папку %APPDATA%\\SynoTorrentBridge.", parent=self)
         self._build()
         self.grab_set()
         self.protocol("WM_DELETE_WINDOW", self.destroy)
@@ -420,17 +436,31 @@ class SettingsDialog(tk.Toplevel):
             "verify_ssl": self.v_verify.get(),
             "username": self.v_user.get().strip(),
         })
-        if (cfg["host"], cfg["username"]) != (self.cfg["host"], self.cfg["username"]):
+        if any(cfg[k] != self.cfg[k] for k in ("host", "port", "https", "username")):
             cfg["device_id"] = ""
         if not self._pass_unchanged:
             cfg["password_enc"] = encrypt_password(self.v_pass.get())
+        if self._tested and self._tested[0] == self._identity(cfg):
+            cfg["device_id"] = self._tested[1]
         return cfg
+
+    def _identity(self, cfg):
+        return tuple(cfg[k] for k in ("host", "port", "https", "username", "verify_ssl")) + (self.v_pass.get(),)
 
     def _test(self):
         cfg = self._collect()
+        self._test_id += 1
+        request = self._test_id
+        identity = self._identity(cfg)
         self.lbl_status.config(text="Подключение…", foreground="gray")
 
         def ok(client):
+            if request != self._test_id or identity != self._identity(self._collect()):
+                close_session_async(client)
+                return
+            self._tested = (identity, cfg.get("device_id", ""))
+            if getattr(self, "on_verified", None):
+                self.on_verified(cfg)
             feats = []
             feats.append("DSM 7 (Download Station 2)" if client.ds2 else "DSM 6 (Download Station)")
             feats.append("выбор файлов: да" if client.supports_file_selection else "выбор файлов: нет")
@@ -454,11 +484,15 @@ class SettingsDialog(tk.Toplevel):
         def err(e):
             self.lbl_status.config(text=f"Ошибка: {e}", foreground="red")
 
-        login_flow(self, cfg, ok, err, status_label=self.lbl_status)
+        login_flow(self, cfg, ok, err, status_label=self.lbl_status, persist=False)
 
     def _save(self):
         cfg = self._collect()
-        save_config(cfg)
+        try:
+            save_config(cfg)
+        except OSError as exc:
+            messagebox.showerror("Не удалось сохранить настройки", str(exc), parent=self)
+            return
         try:
             registry_win.register_app(__version__)  # запись в «Установка и удаление программ»
         except OSError:
@@ -590,6 +624,8 @@ class WaitDialog(tk.Toplevel):
     def _cancel(self):
         self.cancelled = True
         self.destroy()
+        if getattr(self, "on_cancel", None):
+            self.on_cancel()
 
 
 # ------------------------------------------------- главный диалог добавления
@@ -603,6 +639,11 @@ class AddTorrentDialog:
         self.client = client
         self.meta = meta
         self.magnet_uri = magnet_uri
+        self._temporary = None
+        self._dialog = None
+        self._creating = self._closing = self._closed = False
+        self._locked = []
+        self._selection = None
         self.torrent_bytes = torrent_bytes
         self.torrent_filename = torrent_filename
         self.cfg = load_config()
@@ -763,6 +804,12 @@ class AddTorrentDialog:
 
     def _close(self, cleanup=None):
         """Закрыть окно сразу; сеть (cleanup + logout) — в фоне."""
+        if self._closed:
+            return
+        self._closed = True
+        self._temporary = None
+        if cleanup:
+            self.client.timeout = 3
         close_session_async(self.client, cleanup)
         try:
             self.win.destroy()
@@ -771,14 +818,48 @@ class AddTorrentDialog:
         self.root.quit()
 
     def _cancel(self):
-        self._close()
+        self._closing = True
+        if self._creating:
+            self.win.withdraw()
+            return
+        self._close(self._temporary)
+
+    def shutdown(self):
+        if self._dialog and self._dialog.applying:
+            # A confirmed selection is no longer a temporary task.
+            self._closing = True
+            return
+        if self._temporary or self._creating:
+            if self._dialog:
+                self._dialog.win.destroy()
+            self._cancel()
+        else:
+            self.root.destroy()
 
     def _busy(self, text: str):
+        if not self._locked:
+            def freeze(parent):
+                for widget in parent.winfo_children():
+                    if isinstance(widget, ttk.Treeview):
+                        widget.state(["disabled"])
+                        self._locked.append((widget, None))
+                    elif "state" in widget.keys() and not isinstance(widget, (tk.Label, ttk.Label)):
+                        self._locked.append((widget, widget.cget("state")))
+                        widget.configure(state="disabled")
+                    freeze(widget)
+            freeze(self.win)
         self.btn_ok.config(state="disabled")
         self.lbl_status.config(text=text)
 
     def _idle(self):
         try:
+            for widget, state in self._locked:
+                if widget.winfo_exists():
+                    if state is None:
+                        widget.state(["!disabled"])
+                    else:
+                        widget.configure(state=state)
+            self._locked.clear()
             self.btn_ok.config(state="normal")
             self.lbl_status.config(text="")
         except tk.TclError:
@@ -787,32 +868,13 @@ class AddTorrentDialog:
     def _selected_paths(self) -> set:
         return {f.path for f in self.meta.files if f.selected}
 
-    def _snapshot(self):
-        """id существующих задач до создания новой (None — не удалось)."""
-        try:
-            return self.client.task_ids()
-        except SynoError as e:
-            log.warning("Снимок задач не удался: %s", e)
-            return None
-
-    def _find_new(self, before) -> str:
-        """id только что созданной задачи среди НОВЫХ (несколько попыток —
-        задача может появиться в списке с задержкой). Старые задачи с похожим
-        именем никогда не подхватываются."""
-        if before is None:
-            return ""
-        for _ in range(4):
-            tid = self.client.find_new_task(before, self.meta.info_hash, self.meta.name)
-            if tid:
-                return tid
-            time.sleep(1.5)
-        return ""
-
     def _submit(self):
         if self.can_select and not self._selected_paths():
             messagebox.showwarning("Ничего не выбрано",
                                    "Отметьте хотя бы один файл для закачки.", parent=self.win)
             return
+        self._selection = frozenset(self._selected_paths())
+        self._pick = self.v_pick_later.get() if hasattr(self, "v_pick_later") else False
         dest = self.v_dest.get().strip().strip("/")
         if not dest:
             if not messagebox.askyesno("Папка не выбрана",
@@ -872,7 +934,7 @@ class AddTorrentDialog:
 
     def _proceed(self, dest: str):
         if self.meta.is_magnet:
-            pick_later = getattr(self, "v_pick_later", tk.BooleanVar(value=False)).get()
+            pick_later = self._pick
             if pick_later:
                 self._magnet_flow(dest)
                 return
@@ -880,7 +942,7 @@ class AddTorrentDialog:
             return
 
         # .torrent файл — файлы известны заранее
-        unselected = [f for f in self.meta.files if not f.selected]
+        unselected = [f for f in self.meta.files if f.path not in self._selection]
         if unselected and not self.client.supports_file_selection:
             if not messagebox.askyesno(
                     "Выбор файлов недоступен",
@@ -910,11 +972,14 @@ class AddTorrentDialog:
                 name = name[len(prefix):]
                 if name in matches or name not in sizes:
                     break
-                if row.get("size") and sizes[name] and row["size"] != sizes[name]:
+                if row.get("size") is not None and row["size"] != sizes[name]:
+                    break
+                if row.get(key) in (None, ""):
                     break
                 matches[name] = row[key]
             else:
-                if targets <= matches.keys() and len(set(matches.values())) == len(matches):
+                if (sizes.keys() == matches.keys() and targets <= matches.keys()
+                        and len(set(matches.values())) == len(matches)):
                     return [v for k, v in matches.items() if k in targets]
         return None
 
@@ -928,49 +993,22 @@ class AddTorrentDialog:
             if not unselected:
                 return self.client.create_task_file(
                     self.torrent_bytes, self.torrent_filename, dest), 0
-            selected_paths = self._selected_paths()
-            # основной путь (как в DS get): список выбора → задача стартует сразу с выбором
+            list_id, task_id = self.client.create_file_or_list(
+                self.torrent_bytes, self.torrent_filename, dest)
+            if task_id:
+                return task_id, self._apply_skip(task_id, unselected)
+            if not list_id:
+                raise SynoError("NAS не подтвердил создание. Проверьте Download Station перед повтором.")
             try:
-                list_id = self.client.create_pending_list_file(
-                    self.torrent_bytes, self.torrent_filename, dest)
-                if list_id:
-                    consumed = False
-                    try:
-                        pending = self.client.get_pending_files(list_id)
-                        indexes = self._pending_indexes(pending, selected_paths)
-                        if indexes:
-                            # основной путь: selected применяется на стороне NAS
-                            # до старта закачки (Task.List.Polling download)
-                            try:
-                                self.client.pending_download_selected(list_id, dest, indexes)
-                                consumed = True
-                                log.info("Задача создана с выбором на стороне NAS: "
-                                         "%s файлов из %s", len(indexes), len(pending))
-                                return "", len(pending) - len(indexes)
-                            except SynoError as e:
-                                log.warning("Polling selected не сработал (%s) — "
-                                            "скачиваю список целиком со skip", e)
-                            task_id = self.client.pending_download(list_id, dest)
-                            consumed = True
-                            skipped = 0
-                            if task_id and len(indexes) < len(pending):
-                                skipped = self._apply_skip(task_id, unselected)
-                            return task_id, skipped
-                        log.warning("Имена файлов не совпали со списком NAS — старый путь")
-                    finally:
-                        if not consumed:
-                            self.client.pending_delete(list_id)
-            except SynoError as e:
-                log.warning("Список выбора не удался (%s) — старый путь", e)
-            # запасной путь: создать задачу и пометить skip на лету
-            before = self._snapshot()
-            task_id = self.client.create_task_file(self.torrent_bytes, self.torrent_filename, dest)
-            if not task_id:
-                task_id = self._find_new(before)
-            skipped = self._apply_skip(task_id, unselected) if task_id else 0
-            if not task_id:
-                log.warning("NAS не вернул id задачи — выбор файлов не применён")
-            return task_id, skipped
+                pending = self.client.get_pending_files(list_id)
+                indexes = self._pending_indexes(pending, self._selection)
+                if not indexes:
+                    raise SynoError("Список NAS отличается от торрента. Выбор не отправлен.")
+            except Exception:
+                self.client.pending_delete(list_id)
+                raise
+            self.client.pending_download_selected(list_id, dest, indexes)
+            return "", len(pending) - len(indexes)
 
         def ok(result):
             _task_id, skipped = result
@@ -979,7 +1017,7 @@ class AddTorrentDialog:
 
         def err(e):
             self._idle()
-            messagebox.showerror("Ошибка", f"Не удалось добавить задачу:\n{e}", parent=self.win)
+            messagebox.showerror("Проверьте Download Station перед повтором", f"Не удалось подтвердить задачу:\n{e}", parent=self.win)
 
         run_bg(self.win, work, ok, err)
 
@@ -1018,19 +1056,22 @@ class AddTorrentDialog:
         # основной путь: пробуем список выбора. ВАЖНО: для magnet NAS игнорирует
         # create_list и сразу создаёт задачу — её task_id надо переиспользовать,
         # иначе повторный create сделает дубль.
+        self._creating = True
+        wait.on_cancel = self._cancel
+
         def create():
-            before = self._snapshot()
             list_id, task_id = self.client.create_url_or_list(self.magnet_uri, dest)
-            if not list_id and not task_id:
-                # NAS не вернул id — ищем только среди задач, появившихся сейчас
-                task_id = self._find_new(before)
             return list_id, task_id
 
         def after_create(result):
+            self._creating = False
             list_id, task_id = result
-            if wait.cancelled:
-                self._close(lambda: (self.client.pending_delete(list_id) if list_id
-                                     else self.client.delete_task(task_id)))
+            if list_id:
+                self._temporary = lambda: self.client.pending_delete(list_id)
+            elif task_id:
+                self._temporary = lambda: self.client.delete_task(task_id)
+            if wait.cancelled or self._closing:
+                self._cancel()
                 return
             if list_id:
                 wait.set_text("NAS получает метаданные торрента от пиров…\n"
@@ -1039,8 +1080,9 @@ class AddTorrentDialog:
                 return
             if not task_id:
                 wait.destroy()
-                self._finish_ok(dest, 0, note="Задача добавлена, но выбор файлов недоступен "
-                                              "(NAS не вернул id задачи).")
+                messagebox.showwarning("Нет подтверждения",
+                    "NAS не вернул номер задачи. Проверьте Download Station перед повтором.", parent=self.win)
+                self._close()
                 return
             # magnet: задача уже создана — идём в поток «unwant-all → диалог»
             wait.set_text("NAS получает метаданные торрента от пиров…\n"
@@ -1048,6 +1090,10 @@ class AddTorrentDialog:
             self._poll_files(wait, {"task_id": task_id}, dest, time.time())
 
         def create_err(e):
+            self._creating = False
+            if wait.cancelled or self._closing:
+                self._cancel()
+                return
             wait.destroy()
             self._idle()
             messagebox.showerror("Ошибка", f"Не удалось добавить magnet:\n{e}", parent=self.win)
@@ -1060,6 +1106,7 @@ class AddTorrentDialog:
             return
         if time.time() - started > POLL_TIMEOUT:
             wait.destroy()
+            self._temporary = None
             run_bg(self.win, lambda: self.client.pending_delete(list_id))
             messagebox.showwarning(
                 "Таймаут",
@@ -1072,6 +1119,9 @@ class AddTorrentDialog:
             return self.client.get_pending_files(list_id)
 
         def got(files):
+            if wait.cancelled or self._closing:
+                self._cancel()
+                return
             if files:
                 wait.destroy()
                 self._show_pending_dialog(files, list_id, dest)
@@ -1091,29 +1141,22 @@ class AddTorrentDialog:
                            files=[TorrentFile(path=p["name"], size=p["size"]) for p in pending],
                            total_size=sum(p["size"] for p in pending))
         dlg = MagnetFilesDialog(self.root, self.client, meta, "", [], dest, collect_only=True)
+        self._dialog = dlg
         self.win.wait_window(dlg.win)
+        self._dialog = None
+        if self._closed:
+            return
         if not dlg.done:
             self._close(lambda: self.client.pending_delete(list_id))
             return
+        self._temporary = None
         selected = dlg.selected_paths
         indexes = [p["index"] for p in pending if p["name"] in selected]
         unselected_names = [p["name"] for p in pending if p["name"] not in selected]
 
         def work():
-            # основной путь: выбор применяется на стороне NAS до старта закачки
-            try:
-                self.client.pending_download_selected(list_id, dest, indexes)
-                return "", len(pending) - len(indexes)
-            except SynoError as e:
-                log.warning("Polling selected не сработал (%s) — со skip", e)
-            task_id = self.client.pending_download(list_id, dest)
-            skipped = 0
-            if task_id and unselected_names:
-                ids = [f["id"] for f in self.client.list_bt_files(task_id)
-                       if f["name"] in unselected_names]
-                if len(ids) == len(unselected_names) and self.client.set_files_skip(task_id, ids, skip=True):
-                    skipped = len(ids)
-            return task_id, skipped
+            self.client.pending_download_selected(list_id, dest, indexes)
+            return "", len(pending) - len(indexes)
 
         def ok(result):
             _task_id, skipped = result
@@ -1144,6 +1187,9 @@ class AddTorrentDialog:
             return self.client.list_bt_files(state["task_id"])
 
         def got(files):
+            if wait.cancelled or self._closing:
+                self._cancel()
+                return
             if files:
                 wait.destroy()
                 self._unwant_then_dialog(files, state["task_id"], dest)
@@ -1191,8 +1237,17 @@ class AddTorrentDialog:
                            total_size=sum(f["size"] for f in ds_files))
         dlg = MagnetFilesDialog(self.root, self.client, meta, task_id, ds_files, dest,
                                 keep_id=keep_id)
+        self._dialog = dlg
         self.win.wait_window(dlg.win)
-        if dlg.done:
+        self._dialog = None
+        if self._closing and not self._closed:
+            self._close()
+            return
+        if self._closed:
+            return
+        if dlg.failed:
+            self._close()
+        elif dlg.done:
             self._finish_ok(dest, dlg.skipped)
         else:
             self._close(lambda: self.client.delete_task(task_id))
@@ -1215,7 +1270,10 @@ class AddTorrentDialog:
         cfg = self.cfg
         if dest:
             remember_destination(cfg, dest)
-            save_config(cfg)
+            try:
+                save_config(cfg)
+            except OSError as exc:
+                note += f"\nНе удалось сохранить папку: {exc}"
         msg = "Задача добавлена в Download Station."
         if dest:
             msg += f"\nПапка: /{dest}"
@@ -1223,7 +1281,10 @@ class AddTorrentDialog:
             msg += f"\nИсключено файлов: {skipped}"
         if note:
             msg += f"\n{note}"
-        messagebox.showinfo("Готово", msg, parent=self.win)
+        if note:
+            messagebox.showwarning("Проверьте загрузку", msg, parent=self.win)
+        else:
+            messagebox.showinfo("Готово", msg, parent=self.win)
         self._close()
 
 
@@ -1245,6 +1306,7 @@ class MagnetFilesDialog:
         self.keep_id = keep_id
         self.selected_paths: set = set()
         self.done = False
+        self.failed = self.applying = False
         self.skipped = 0
 
         self.win = tk.Toplevel(root)
@@ -1277,10 +1339,14 @@ class MagnetFilesDialog:
         self.win.grab_set()
 
     def _cancel(self):
+        if self.applying:
+            return
         self.done = False
         self.win.destroy()
 
     def _ok(self):
+        if self.applying:
+            return
         if not any(f.selected for f in self.meta.files):
             messagebox.showwarning("Ничего не выбрано",
                                    "Отметьте хотя бы один файл. Чтобы отказаться от "
@@ -1292,6 +1358,8 @@ class MagnetFilesDialog:
             self.win.destroy()
             return
         # meta.files построены из ds_files в том же порядке
+        self.applying = True
+        self.win.attributes("-disabled", True)
         pairs = list(zip(self.meta.files, self.ds_files))
         want = [d["id"] for f, d in pairs if f.selected]
         unwant = [d["id"] for f, d in pairs if not f.selected]
@@ -1313,6 +1381,8 @@ class MagnetFilesDialog:
 
         def done(res):
             ok, n = res
+            self.win.attributes("-disabled", False)
+            self.failed = not ok
             self.skipped = n if ok else 0
             if not ok:
                 messagebox.showwarning(
@@ -1323,6 +1393,8 @@ class MagnetFilesDialog:
             self.win.destroy()
 
         def err(e):
+            self.failed = True
+            self.win.attributes("-disabled", False)
             messagebox.showerror("Ошибка", f"Не удалось применить выбор файлов:\n{e}\n\n"
                                            "Задача останется в Download Station.", parent=self.win)
             self.done = True
@@ -1366,9 +1438,14 @@ def run_add(source: str):
     """Точка входа: source — magnet-URI или путь к .torrent."""
     root = setup_root()
     from .winsync import signals
+    active = None
+
     def watch_exit():
         if signals().closing():
-            root.destroy()
+            if active:
+                active.shutdown()
+            else:
+                root.destroy()
         else:
             root.after(200, watch_exit)
     watch_exit()
@@ -1381,19 +1458,20 @@ def run_add(source: str):
     state = {}
 
     def connected(client):
+        nonlocal active
         splash.destroy()
         state["client"] = client
         try:
             if source.lower().startswith("magnet:"):
                 meta = TorrentMeta(name=magnet_display_name(source), is_magnet=True,
                                    info_hash=magnet_info_hash(source))
-                AddTorrentDialog(root, client, meta, magnet_uri=source)
+                active = AddTorrentDialog(root, client, meta, magnet_uri=source)
             else:
                 with open(source, "rb") as fh:
                     data = fh.read()
                 from .bencode import parse_torrent
                 meta = parse_torrent(data)
-                AddTorrentDialog(root, client, meta,
+                active = AddTorrentDialog(root, client, meta,
                                  torrent_bytes=data,
                                  torrent_filename=os.path.basename(source))
         except Exception as e:  # noqa: BLE001

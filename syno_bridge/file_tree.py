@@ -142,6 +142,8 @@ class FileSelectPanel(tk.Frame):
 
     def _click(self, event):
         tree = self.tree
+        if tree.instate(["disabled"]):
+            return "break"
         iid = tree.identify_row(event.y)
         if not iid or "indicator" in tree.identify_element(event.x, event.y):
             return
@@ -154,6 +156,8 @@ class FileSelectPanel(tk.Frame):
         return "break"
 
     def _toggle_sel(self, _event=None):
+        if self.tree.instate(["disabled"]):
+            return "break"
         indexes = {i for iid in self.tree.selection() for i in self.members[iid]}
         value = not all(self.files[i].selected for i in indexes)
         for i in indexes:
