@@ -21,8 +21,8 @@ QUALITY = re.compile(r"(?<![a-z0-9])(?:[248]k|(?:480|576|720|1080|1440|2160|4320
 MEDIA = re.compile(r"(?<![a-z0-9])(?:mp3|flac|alac)(?![a-z0-9])", re.I)
 
 
-RANGE = re.compile(r"(?<!\d)(\d{1,2})\s*[-–—]\s*\d{1,2}\s*сезон(?:а|ы|ов)?\b"
-                   r"|\bseasons?\s*(\d{1,2})\s*[-–—]\s*\d{1,2}\b", re.I)
+RANGE = re.compile(r"(?<!\d)(\d{1,2})\s*[-–—]\s*\d{1,2}[\s._]*сезон(?:а|ы|ов)?(?![^\W_])"
+                   r"|(?<![^\W_])(?:seasons?|сезон(?:ы|а)?)[\s._]*(\d{1,2})\s*[-–—]\s*\d{1,2}(?!\d)", re.I)
 
 
 def season_number(text):

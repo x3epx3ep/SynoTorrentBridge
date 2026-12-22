@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 
 
@@ -116,6 +117,23 @@ def _raw_info_slice(data: bytes) -> bytes:
         if key == b"info":
             return data[start:pos]
     return b""
+
+
+_RESERVED = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)", re.I)
+
+
+def nas_path(path: str) -> str:
+    """Путь в том виде, в каком его показывает Download Station (проверено на DSM 7).
+
+    Знаки, запрещённые в именах Windows, становятся «_», пробелы по краям и
+    точки в конце каждой части пути отбрасываются, к CON и подобным спереди
+    добавляется «_», пустые части пропадают."""
+    parts = []
+    for part in path.split("/"):
+        part = re.sub(r'[:?*"<>|\\]', "_", part).lstrip(" ").rstrip(" .")
+        if part:
+            parts.append("_" + part if _RESERVED.match(part) else part)
+    return "/".join(parts)
 
 
 def parse_torrent(data: bytes) -> TorrentMeta:

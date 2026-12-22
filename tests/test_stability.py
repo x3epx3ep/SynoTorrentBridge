@@ -144,6 +144,42 @@ class Stability(unittest.TestCase):
     def test_incomplete(self):
         self.assertIsNone(self.dialog()._pending_indexes([dict(name="A", size=1, index=0)], {"A"}))
 
+    def test_nas_names(self):
+        for name, expected in [("x:y?.a", "x_y_.a"), ('a*"<>|\\b', "a______b"), (" lead.a", "lead.a"),
+                               ("trail.", "trail"), ("dir. /in.a", "dir/in.a"), ("CON.a", "_CON.a"),
+                               ("double//z.a", "double/z.a"), (".hid", ".hid"), ("Contact.a", "Contact.a")]:
+            self.assertEqual(bencode.nas_path(name), expected)
+            self.assertEqual(bencode.nas_path(expected), expected)
+
+    def test_renamed_and_empty_files(self):
+        d = self.dialog()
+        d.meta = bencode.TorrentMeta("Шоу: 1", [bencode.TorrentFile("a?.mkv", 5), bencode.TorrentFile("b.srt", 2),
+                                                bencode.TorrentFile("empty.txt", 0)], 7)
+        rows = [dict(name="Шоу_ 1/a_.mkv", size=5, index=0), dict(name="Шоу_ 1/b.srt", size=2, index=1)]
+        self.assertEqual(d._pending_indexes(rows, {"a?.mkv", "empty.txt"}), [0])
+        self.assertIsNone(d._pending_indexes(rows[:1], {"a?.mkv"}))
+        d.meta.files.append(bencode.TorrentFile("a:.mkv", 5))
+        self.assertIsNone(d._pending_indexes(rows, {"a?.mkv"}))
+
+    def test_exit_after_confirmation(self):
+        d = self.dialog()
+        d._temporary = Mock()
+        cleanup = d._temporary
+        d._finish_ok = lambda *a, **k: d.shutdown()
+        with patch.object(gui, "MagnetFilesDialog", return_value=Mock(done=True, failed=False)):
+            d._show_magnet_file_dialog([], "task", "video")
+        cleanup.assert_not_called()
+        d.client.delete_task.assert_not_called()
+        d.root.destroy.assert_called_once()
+
+    def test_exit_after_timeout(self):
+        d = self.dialog()
+        d._temporary = Mock()
+        cleanup = d._temporary
+        with patch.object(gui.messagebox, "showwarning", side_effect=lambda *a, **k: d.shutdown()):
+            d._poll_files(Mock(cancelled=False), {"task_id": "T"}, "video", 0)
+        cleanup.assert_not_called()
+
     def test_snapshot(self):
         d = self.dialog()
         d.client.create_file_or_list.return_value = ("list", "")
@@ -200,7 +236,7 @@ class Stability(unittest.TestCase):
     def test_seasons(self):
         for name in ("Windows 10x64", "Galaxy S24", "1920x1080"):
             self.assertIsNone(selection.season_number(name))
-        for name in ("1-6 сезоны", "Seasons 1-6", "S01E02", "1x02"):
+        for name in ("1-6 сезоны", "Seasons 1-6", "Сезоны 1-6", "Show.Seasons.1-6", "Show_Seasons_1-6_1080p", "S01E02", "1x02"):
             self.assertEqual(selection.season_number(name), 1)
 
     def test_display_name(self):

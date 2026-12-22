@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 
 from . import __version__
-from .bencode import (TorrentMeta, TorrentFile, human_size, magnet_display_name,
+from .bencode import (TorrentMeta, nas_path, TorrentFile, human_size, magnet_display_name,
                       magnet_info_hash)
 from .config import (load_config, save_config, is_configured,
                      encrypt_password, decrypt_password, remember_destination)
@@ -955,14 +955,16 @@ class AddTorrentDialog:
     # --- поток для .torrent ---
 
     def _match_files(self, rows, paths, key):
-        """Match the entire list with one consistent root prefix, never by basename."""
-        def norm(path):
-            return path.replace("\\", "/").lstrip("/")
+        """Match the entire list with one consistent root prefix, never by basename.
 
+        Names are compared the way DSM stores them; empty files may be absent
+        from the NAS list, any other difference rejects the match."""
+        norm = nas_path
         targets = {norm(path) for path in paths}
         sizes = {norm(f.path): f.size for f in self.meta.files}
         if len(sizes) != len(self.meta.files) or len(targets) != len(paths):
             return None
+        required = {name for name, size in sizes.items() if size}
         for prefix in ("", norm(self.meta.name) + "/"):
             matches = {}
             for row in rows:
@@ -978,7 +980,7 @@ class AddTorrentDialog:
                     break
                 matches[name] = row[key]
             else:
-                if (sizes.keys() == matches.keys() and targets <= matches.keys()
+                if (required <= matches.keys()
                         and len(set(matches.values())) == len(matches)):
                     return [v for k, v in matches.items() if k in targets]
         return None
@@ -1013,7 +1015,7 @@ class AddTorrentDialog:
         def ok(result):
             _task_id, skipped = result
             self._finish_ok(dest, skipped, note="Выбор не подтверждён. Проверьте файлы в Download Station."
-                            if skipped != len(unselected) else "")
+                            if skipped < sum(1 for f in unselected if f.size) else "")
 
         def err(e):
             self._idle()
@@ -1175,6 +1177,7 @@ class AddTorrentDialog:
             return
         if time.time() - started > POLL_TIMEOUT:
             wait.destroy()
+            self._temporary = None  # задача остаётся на NAS
             messagebox.showwarning(
                 "Таймаут",
                 "NAS не смог получить метаданные за отведённое время.\n"
@@ -1240,6 +1243,8 @@ class AddTorrentDialog:
         self._dialog = dlg
         self.win.wait_window(dlg.win)
         self._dialog = None
+        if dlg.done:
+            self._temporary = None  # выбор подтверждён: выход не должен удалять задачу
         if self._closing and not self._closed:
             self._close()
             return
@@ -1267,6 +1272,7 @@ class AddTorrentDialog:
         run_bg(self.win, work, lambda _t: self._finish_ok(dest, 0), err)
 
     def _finish_ok(self, dest: str, skipped: int, note: str = ""):
+        self._temporary = None
         cfg = self.cfg
         if dest:
             remember_destination(cfg, dest)
@@ -1455,6 +1461,7 @@ def run_add(source: str):
         return
 
     splash = WaitDialog(root, "SynoTorrentBridge", f"Подключение к {cfg['host']}…")
+    splash.on_cancel = root.quit  # иначе останется невидимый процесс
     state = {}
 
     def connected(client):
